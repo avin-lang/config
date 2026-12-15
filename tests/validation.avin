@@ -1,0 +1,61 @@
+module tests
+
+// A program's own checks after a value is read, reported in the same list and style, each placed at
+// the setting it names.
+import dev.avinlang.config
+import dev.avinlang.config.{FromConfig, Invalid, Validate}
+
+data Range(min: int = 1, max: int = 10) derives FromConfig
+
+impl Validate for Range
+  validate() -> Vector[Invalid]
+    val out = Buffer[Invalid]()
+    if min < 1 then out.addOne(Invalid("min", "must be at least 1"))
+    if max < min then out.addOne(Invalid("", s"max ($max) is below min ($min)"))
+    out.toVector
+
+data Primary(url: string, pool: Range = Range(1, 10), replicas: Vector[Range] = []) derives FromConfig
+
+impl Validate for Primary
+  validate() -> Vector[Invalid] = if url.startsWith("pg://") then [] else [
+    Invalid("url", "must begin with pg://"),
+    Invalid("nothing", "names no setting")
+  ]
+
+@test("a refusal is placed where its setting was written, in the file or by a variable")
+placedAtSetting()
+  assertEq(problemsOf[Primary]("url = \"pg://h\"\npool { min = 0 }"), ["app.hocon:2:14: pool.min: must be at least 1"])
+  assertEq(
+    problemsOf[Primary]("url = \"pg://h\"", "DB", {"DB_POOL_MIN": "0"}),
+    ["DB_POOL_MIN: pool.min: must be at least 1"]
+  )
+
+@test("a refusal of the whole value, or naming no setting, is placed at the section")
+placedAtSection()
+  assertEq(
+    problemsOf[Primary]("url = \"pg://h\"\npool { min = 5, max = 2 }"),
+    ["app.hocon:2:6: pool: max (2) is below min (5)"]
+  )
+  assertEq(
+    problemsOf[Primary]("url = mysql"),
+    ["app.hocon:1:7: url: must begin with pg://", "app.hocon:1:1: names no setting"]
+  )
+
+@test("a refusal of a setting left at its default is placed at its section")
+placedAtDefault()
+  assertEq(problemsOf[Primary]("url = \"pg://h\"\npool { max = 0 }"), ["app.hocon:2:6: pool: max (0) is below min (1)"])
+
+@test("every level's refusals are reported together with every other problem")
+everyLevel()
+  assertEq(
+    problemsOf[Primary]("url = mysql\nreplicas = [{ min = 0 }, { min = 3, max = 1 }]\nextra = 1"),
+    [
+      "app.hocon:2:21: replicas[0].min: must be at least 1",
+      "app.hocon:2:26: replicas[1]: max (1) is below min (3)",
+      "app.hocon:3:1: extra: unknown setting"
+    ]
+  )
+
+@test("a value whose settings could not be read is not validated")
+notWhenUnread()
+  assertEq(problemsOf[Primary]("url = mysql, pool { min = x }"), ["app.hocon:1:27: pool.min: \"x\" is not an integer"])

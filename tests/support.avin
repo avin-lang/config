@@ -1,0 +1,23 @@
+module tests
+
+// What every test file reads settings with: text named `app.hocon`, and the variables given.
+import dev.avinlang.config
+import dev.avinlang.config.FromConfig
+
+val noVariables: Map[string, string] = Map.empty[string, string]()
+
+// The settings `text` holds, failing the test where there are problems.
+readOk[A: FromConfig](text: string, env: string = "", variables: Map[string, string] = noVariables) -> A =
+  config.parse[A](text, "app.hocon", env, variables) match
+    Ok(a) -> a
+    Err(e) -> fail(s"refused:\n$e")
+
+// Each problem with the settings `text` holds, as it shows, failing the test where there are none.
+problemsOf[A: FromConfig](
+    text: string,
+    env: string = "",
+    variables: Map[string, string] = noVariables
+) -> Vector[string] =
+  config.parse[A](text, "app.hocon", env, variables) match
+    Ok(_) -> fail("accepted")
+    Err(e) -> e.problems.map(p -> s"$p")

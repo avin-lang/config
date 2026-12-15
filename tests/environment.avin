@@ -1,0 +1,160 @@
+module tests
+
+// Variables overriding the file: their names, made from the type; what wins; text read as each
+// type reads it; lists; variables no setting has; and references in the file.
+import avin.time.{Duration, seconds}
+import dev.avinlang.config
+import dev.avinlang.config.{ConfigKey, FromConfig, Secret}
+
+data Pool(size: int = 2, idle: Duration = seconds(1)) derives FromConfig
+
+data Server(
+    port: int = 8080,
+    host: string = "localhost",
+    hosts: Vector[string] = [],
+    weights: Vector[int] = [],
+    pool: Pool = Pool(5, seconds(9)),
+    nick: Option[string],
+    limit: Option[int]
+) derives FromConfig
+
+data Upstream(url: string) derives FromConfig
+
+data Fleet(
+    upstreams: Vector[Upstream] = [],
+    labels: Map[string, string] = Map.empty[string, string]()
+) derives FromConfig
+
+data Sub(pool: int = 1) derives FromConfig
+
+data Clash(dbPool: int = 1, db: Sub = Sub(1)) derives FromConfig
+
+data Clash3(@ConfigKey("a-b") ab1: int = 1, @ConfigKey("a_b") ab2: int = 2, aB: int = 3) derives FromConfig
+
+@test("a variable's name is the prefix and the path's names, upper case, camel case split by `_`")
+variableNames()
+  val cases = [
+    ("poolSize", "POOL_SIZE"),
+    ("url", "URL"),
+    ("HTTPPort", "HTTP_PORT"),
+    ("ipV6Address", "IP_V6_ADDRESS"),
+    ("maxConns2", "MAX_CONNS2"),
+    ("max-conns", "MAX_CONNS"),
+    ("pool_size", "POOL_SIZE"),
+    ("café", "CAFÉ"),
+    ("straße", "STRAßE"),
+    ("a.b", "A_B"),
+    ("x", "X")
+  ]
+  for (key, word) in cases
+    assertEq(config.variableWord(key), word)
+  assertEq(readOk[Server]("", "APP", {"APP_POOL_SIZE": "7"}).pool.size, 7)
+
+@test("a variable overrides the file, and the file overrides the default")
+precedence()
+  assertEq(readOk[Server]("", "APP").port, 8080)
+  assertEq(readOk[Server]("port = 81", "APP").port, 81)
+  assertEq(readOk[Server]("port = 81", "APP", {"APP_PORT": "9090"}).port, 9090)
+  assertEq(readOk[Server]("pool.size = 3", "APP", {"APP_POOL_SIZE": "4"}).pool.size, 4)
+
+@test("a variable's text is read as its setting's type reads text, and its problems are placed at it")
+variableText()
+  val s = readOk[Server](
+    "",
+    "APP",
+    {"APP_PORT": "9090", "APP_POOL_IDLE": "2 minutes", "APP_LIMIT": "5", "APP_NICK": "n"}
+  )
+  assertEq(s"${s.port} ${s.pool.idle} ${s.limit} ${s.nick}", "9090 120s Some(5) Some(n)")
+  assertEq(
+    problemsOf[Server]("port = 1", "APP", {"APP_PORT": "x", "APP_POOL_IDLE": "5"}),
+    [
+      "APP_PORT: port: \"x\" is not an integer",
+      "APP_POOL_IDLE: pool.idle: \"5\" has no unit: write 5s, 5ms or 5 minutes"
+    ]
+  )
+
+@test("an empty variable is empty text: a string's, no value of an Option, no elements, and a problem for a number")
+emptyVariables()
+  val s = readOk[Server](
+    "host = h, nick = n, limit = 3, hosts = [a]",
+    "APP",
+    {"APP_HOST": "", "APP_NICK": "", "APP_LIMIT": "", "APP_HOSTS": ""}
+  )
+  assertEq(s"[${s.host}] ${s.nick} ${s.limit} ${s.hosts}", "[] None None []")
+  assertEq(problemsOf[Server]("", "APP", {"APP_PORT": ""}), ["APP_PORT: port: \"\" is not an integer"])
+
+@test("a list is set by a variable as its elements separated by commas, each read as the element type")
+listVariables()
+  val s = readOk[Server]("hosts = [x]", "APP", {"APP_HOSTS": "a, b ,c", "APP_WEIGHTS": "1,2"})
+  assertEq(s"${s.hosts} ${s.weights}", "[a, b, c] [1, 2]")
+  assertEq(
+    problemsOf[Server]("", "APP", {"APP_WEIGHTS": "1, two, 3x"}),
+    [
+      "APP_WEIGHTS: weights[1]: \"two\" is not an integer",
+      "APP_WEIGHTS: weights[2]: \"3x\" is not an integer"
+    ]
+  )
+  assertEq(s"${readOk[Server]("hosts = \"p, q\"").hosts}", "[p, q]")
+
+@test("a section with a default, set in part by a variable, takes its other settings' own defaults")
+sectionWithDefault()
+  assertEq(s"${readOk[Server]("", "APP").pool}", "Pool(5, 9s)")
+  assertEq(s"${readOk[Server]("", "APP", {"APP_POOL_SIZE": "7"}).pool}", "Pool(7, 1s)")
+
+@test("a vector of sections and a map have no variables, so a variable for them is unknown")
+noVariablesForCollections()
+  assertEq(config.settings[Fleet]("APP").map(s -> s.variable), ["", ""])
+  assertEq(
+    problemsOf[Fleet]("", "APP", {"APP_UPSTREAMS": "x", "APP_LABELS_A": "b"}),
+    [
+      "APP_LABELS_A: no setting has this variable",
+      "APP_UPSTREAMS: no setting has this variable"
+    ]
+  )
+
+@test("a variable of the prefix that no setting has is a problem, with the nearest name; others are not read")
+unknownVariables()
+  assertEq(
+    problemsOf[Server]("", "APP", {"APP_PROT": "1", "APP_POOL_SIZ": "2", "APPLE": "x", "OTHER_PORT": "3", "APP_": "4"}),
+    [
+      "APP_: no setting has this variable",
+      "APP_POOL_SIZ: no setting has this variable; did you mean APP_POOL_SIZE?",
+      "APP_PROT: no setting has this variable; did you mean APP_PORT?"
+    ]
+  )
+
+@test("unknown variables are allowed when asked, and their values never shown")
+allowUnknownVariables()
+  val r = config.parse[Server]("", "app.hocon", "APP", {"APP_PROT": "1"}, allowUnknownVariables = true)
+  assertEq(r.map(s -> s.port), Ok(8080))
+  val shown = s"${config.parse[Server]("", "app.hocon", "APP", {"APP_PROT": "hunter2"}).err.get}"
+  assert(!shown.contains("hunter2"))
+
+@test("without a prefix no variable overrides the file, and none is reported")
+noPrefix()
+  assertEq(readOk[Server]("port = 81", "", {"APP_PORT": "9090", "PORT": "1"}).port, 81)
+  assertEq(config.settings[Server]().map(s -> s.variable).distinct, [""])
+
+@test("two settings whose variables collide are a problem naming both")
+collisions()
+  assertEq(
+    problemsOf[Clash]("", "APP"),
+    ["APP_DB_POOL: is the variable of more than one setting, dbPool, db.pool; rename one with @ConfigKey"]
+  )
+  assertEq(
+    problemsOf[Clash3]("", "X"),
+    ["X_A_B: is the variable of more than one setting, a-b, a_b, aB; rename one with @ConfigKey"]
+  )
+  assertEq(readOk[Clash]("dbPool = 3").dbPool, 3)
+
+@test("a reference in the file reads the environment, its text read as the setting's type")
+references()
+  assertEq(readOk[Server]("port = ${PORT}", "", {"PORT": "9090"}).port, 9090)
+  assertEq(readOk[Server]("port = 1, port = ${?PORT}", "", noVariables).port, 1)
+  assertEq(readOk[Server]("hosts = ${HOSTS}", "", {"HOSTS": "a,b"}).hosts, ["a", "b"])
+  assertEq(
+    problemsOf[Server]("port = ${PORT}", "", {"PORT": "abc"}),
+    ["app.hocon:1:8: port: \"abc\" is not an integer"]
+  )
+  assertEq(problemsOf[Server]("port = ${PORT}"), ["app.hocon:1:8: no value at `${PORT}`"])
+  assertEq(readOk[Server]("port = ${APP_PORT}", "APP", {"APP_PORT": "7"}).port, 7)

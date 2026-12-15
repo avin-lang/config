@@ -1,0 +1,390 @@
+module dev.avinlang.config
+
+// Reading a program's own types from settings. `derives FromConfig` gives a data type or a class a
+// reader written for its own fields: a value is an object of its settings, by name, and a value of a
+// type of several variants names its variant under a tag key, or, for a variant without fields, is
+// its name alone. Every problem found is reported, not only the first.
+
+import dev.avinlang.hocon.{Value, Field, Place, Obj, Arr, Str, Num, Bool, Null}
+
+// A type a setting is read as. `read` is the value its reading holds, or None where there is none,
+// each reason reported through the reading. The value of a setting absent from the file and the
+// environment is the core's `Missable` answer for its type, `None` for an `Option` and otherwise an
+// absence that is a problem naming the setting.
+trait FromConfig: Missable, Validate
+  static read(r: Reading) -> Option[Self]
+
+  // How the type is written in settings, for listing them and naming their variables. The default is
+  // a type read from text, which a variable may set; `seen` holds the types being described, so a
+  // type met again inside itself is not described for ever.
+  static form(seen: Vector[string]) -> Form = Text
+
+// A program's own check of a value after it is read. A type refuses a value by naming the setting at
+// fault, by its name in the program, `""` for the value as a whole, and saying what is wrong; each
+// refusal is a problem placed where that setting was written.
+trait Validate
+  validate() -> Vector[Invalid] = []
+
+// A refusal of a value read: the field it is about, as the program names it, and why.
+data Invalid(setting: string, message: string)
+
+// How a type is written in settings.
+data Form
+  // Text, which a variable may set: a number, a string, a boolean, a duration, an enumeration's name.
+  Text
+
+  // Text that is a secret: a variable sets it, or a variable naming a file that holds it.
+  Hidden
+
+  // An object of settings, each with its key.
+  Section(name: string, entries: Vector[Entry])
+
+  // An object naming one of several variants under a tag key.
+  Choice(name: string)
+
+  // An array of elements; one of text is set by a variable as a list separated by commas.
+  Many(element: Form)
+
+  // An object whose keys the program does not know in advance.
+  Keyed(element: Form)
+
+  // A setting that may be left out.
+  Maybe(inner: Form)
+
+  // A type met again inside its own description.
+  Again(name: string)
+
+// One setting of a section: its key, its type as the program writes it, whether it may be left out,
+// and its form.
+data Entry(key: string, typeText: string, hasDefault: bool, form: Form)
+
+// A field's or a variant's name in settings, in place of its name in the program.
+data ConfigKey(name: string)
+impl Annotation for ConfigKey
+
+// The key naming the variant of a type of several variants, in place of `"type"`.
+data ConfigTag(key: string)
+impl Annotation for ConfigTag
+
+// What one reading shares with every other: where the settings came from and the problems found.
+private class Context(
+    source: string,
+    env: Map[string, string],
+    readFile: (string) -> Result[string, string],
+    allowUnknownKeys: bool,
+    known: Vector[(string, string)]
+)
+  val problems = Buffer[Problem]()
+
+  add(path: string, place: string, message: string) = problems.addOne(Problem(path, place, message))
+
+  // Whether a variable is set for the setting at `path`, or for one inside it.
+  anySet(path: string) -> bool = known.exists(k -> env.get(k.0).isDefined && within(k.1, path))
+
+private within(inner: string, path: string) -> bool =
+  path == "" || inner == path || inner.startsWith(path + ".")
+
+// One setting being read: its path, the value the file has for it, the variable that may set it, `""`
+// where none may, and where it came from.
+class Reading private (ctx: Context, val path: string, val value: Option[Value], val variable: string, origin: string)
+  // Where the setting was written: `app.hocon:3:7`, a variable's name, or `""` where it was written
+  // nowhere.
+  place -> string
+    if origin != "" then return origin
+    if variableText.isDefined then return variable
+    val named = variable + "_FILE"
+    if variable != "" && ctx.env.get(named).isDefined && ctx.known.exists(k -> k.0 == named) then return named
+    value match
+      Some(v) -> placeIn(ctx.source, v.place)
+      None -> ""
+
+  // Reports `message` as a problem with this setting, and answers None.
+  problem[A](message: string) -> Option[A]
+    ctx.add(path, place, message)
+    None
+
+  // The value read from the setting's text by `parse`, the text of a string, of a number as it was
+  // written, of a boolean, or of the variable that sets it. Where `parse` refuses the text, its message
+  // is the problem; a setting of another kind is a problem saying it expected `what`, `an integer`.
+  fromText[A](what: string, parse: (string) -> Result[A, string]) -> Option[A]
+    val (text, at) = leafText(what, false)?
+    parse(text) match
+      Ok(a) -> Some(a)
+      Err(m) -> problemAt(at, m)
+
+  // The variable's text, where a variable may set this setting and is set.
+  variableText -> Option[string] = if variable == "" then None else ctx.env.get(variable)
+
+  // Whether the setting is written anywhere: in the file, by its variable, or by a variable of a
+  // setting inside it.
+  isSet -> bool = value.isDefined || variable != "" && ctx.anySet(path)
+
+  private problemAt[A](at: string, message: string) -> Option[A]
+    ctx.add(path, at, message)
+    None
+
+  private missing[A](secret: bool) -> Option[A]
+    val also = if secret then s" or $variable" + "_FILE" else ""
+    val how = if variable == "" then "" else s" or with $variable$also"
+    problemAt("", s"missing: set it in ${ctx.source}$how")
+
+  private leafText(what: string, secret: bool) -> Option[(string, string)]
+    if variableText is Some(t) then return Some((t, variable))
+    val v = value match
+      Some(v) -> v
+      None -> return missing(secret)
+    if v.isNull then return problem(s"expected $what, found null")
+    v.asWritten match
+      Some(t) -> Some((t, place))
+      None -> problem(s"expected $what, found ${v.kindName}")
+
+  // A secret's text: from its variable, from the file its `_FILE` variable names with one trailing
+  // new line taken off, or from the settings file. No message about it holds its text.
+  secretText() -> Option[string]
+    if variable != ""
+      val fileVariable = variable + "_FILE"
+      val direct = ctx.env.get(variable)
+      val named = ctx.env.get(fileVariable)
+      if direct.isDefined && named.isDefined
+        return problemAt(variable, s"$variable and $fileVariable are both set; set one of them")
+      if named is Some(file)
+        return ctx.readFile(file) match
+          Ok(text) -> Some(withoutNewline(text))
+          Err(m) -> problemAt(fileVariable, s"cannot read $file: $m")
+    val (text, _) = leafText("a string", true)?
+    Some(text)
+
+  // The setting of key `key` in an object whose fields are `fields`.
+  child(key: string, fields: Vector[Field]) -> Reading
+    val found = fields.find(f -> f.key == key).map(f -> f.value)
+    val name = if variable == "" then "" else variable + "_" + variableWord(key)
+    Reading(ctx, pathJoin(path, key), found, name, "")
+
+  // The fields of the object the setting holds: none where it is not written, and None, a problem
+  // reported, where it is not an object.
+  objectFields() -> Option[Vector[Field]] = value match
+    None -> Some(Vector.empty[Field]())
+    Some(v) -> v.asFields match
+      Some(fields) -> Some(fields)
+      None -> if v.isNull then problem("expected an object, found null") else problem(
+        s"expected an object, found ${v.kindName}"
+      )
+
+  // Reports each key of `fields` that is not among `keys`, nor `tag`, nor begins with `_`, with the
+  // nearest of `keys`.
+  unknownKeys(fields: Vector[Field], keys: Vector[string], tag: string)
+    if ctx.allowUnknownKeys then return
+    for f in fields
+      if f.key == tag || f.key.startsWith("_") || keys.exists(k -> k == f.key) then continue
+      ctx.add(pathJoin(path, f.key), placeIn(ctx.source, f.keyPlace), "unknown setting" + suggestion(f.key, keys))
+
+  // The variant a value of `t` is: an enumeration's by its name, a type of one variant its only one,
+  // and otherwise the variant named by the tag key of an object, or by a string naming a variant
+  // without fields.
+  variantOf(t: TypeShape) -> Option[int]
+    val names = t.variants.map(v -> nameOf(v))
+    val oneOf = s"one of ${names.mkString(", ")}"
+    if t.variants.forall(v -> v.fieldCount == 0)
+      return fromText(oneOf, text -> named(text, names, oneOf))
+    if t.variantCount == 1 then return Some(0)
+    val tag = tagOf(t)
+    val v = value match
+      Some(v) -> v
+      None -> return missing(false)
+    if v.asString is Some(text)
+      val bare = t.variants.filter(x -> x.fieldCount == 0).map(x -> nameOf(x))
+      if bare.exists(n -> n == text) then return named(text, names, oneOf).ok
+      return problem(s"expected an object naming its variant with `$tag`, found ${quoted(text)}")
+    if v.asFields.isEmpty then return problem(s"expected an object naming its variant with `$tag`, found ${v.kindName}")
+    val tagged = child(tag, v.asFields.get)
+    val name = tagged.value.flatMap(x -> x.asString) match
+      Some(name) -> name
+      None ->
+        if tagged.value is Some(x) then return tagged.problem(
+          s"expected the name of a variant, $oneOf, found ${x.kindName}"
+        )
+        return problem(s"missing `$tag`, naming the variant: $oneOf")
+    named(name, names, oneOf) match
+      Ok(i) -> Some(i)
+      Err(m) -> tagged.problem(m)
+
+  // Reports each of a value's refusals at the setting it names, where `places` says that one was;
+  // answers the value where there are none.
+  refused[A](value: A, refusals: Vector[Invalid], places: Vector[(string, string, string)]) -> Option[A]
+    if refusals.isEmpty then return Some(value)
+    for i in refusals
+      places.find(p -> p.0 == i.setting) match
+        Some((_, at, where)) -> ctx.add(at, where, i.message)
+        None -> ctx.add(path, place, i.message)
+    None
+
+  // The elements of the array the setting holds, each read as an `A`; a list of text is also read
+  // from a string, its variable's included, split at its commas.
+  elements[A: FromConfig]() -> Option[Vector[A]]
+    val textual = takesText(A.form([]))
+    if textual && variableText is Some(t) then return each[A](textReadings(t, variable))
+    val v = value match
+      Some(v) -> v
+      None -> return missing(false)
+    if v.asVector is Some(items)
+      return each[A](Vector.tabulate(items.length, i -> Reading(ctx, s"$path[$i]", Some(items(i)), "", "")))
+    if textual && v.asString is Some(t) then return each[A](textReadings(t, place))
+    if v.isNull then return problem("expected an array, found null")
+    problem(s"expected an array, found ${v.kindName}")
+
+  // The entries of the object the setting holds, each key read as a `K` and each value as an `A`.
+  entries[K: MapKey, A: FromConfig]() -> Option[Map[K, A]]
+    val v = value match
+      Some(v) -> v
+      None -> return missing(false)
+    val fields = v.asFields match
+      Some(fields) -> fields
+      None -> return if v.isNull then problem("expected an object, found null") else problem(
+        s"expected an object, found ${v.kindName}"
+      )
+    val out = Buffer[(K, A)]()
+    var failed = false
+    for f in fields
+      val at = Reading(ctx, pathJoin(path, f.key), Some(f.value), "", "")
+      val key = K.fromKey(f.key)
+      if key.isEmpty
+        ctx.add(at.path, placeIn(ctx.source, f.keyPlace), s"${quoted(f.key)} is not ${K.keyKind()}")
+        failed = true
+      if A.read(at) is Some(a)
+        if key is Some(k) then out.addOne((k, a))
+      else
+        failed = true
+    if failed then None else Some(out.toVector.toMap)
+
+  // A reading of each part of `text` split at its commas, an element written at `at`.
+  private textReadings(text: string, at: string) -> Vector[Reading]
+    val parts = split(text)
+    Vector.tabulate(parts.length, i -> Reading(ctx, s"$path[$i]", Some(Value(Str(parts(i)), Place(0, 0))), "", at))
+
+  private each[A: FromConfig](readings: Vector[Reading]) -> Option[Vector[A]]
+    val out = Buffer[A]()
+    var failed = false
+    for r in readings
+      A.read(r) match
+        Some(a) -> out.addOne(a)
+        None -> failed = true
+    if failed then None else Some(out.toVector)
+
+// `text` split at its commas, each part without the white space around it; the empty text is no
+// parts at all.
+private split(text: string) -> Vector[string] =
+  if text.trim == "" then Vector.empty[string]() else text.split(',').map(x -> x.trim)
+
+// Whether settings of `form` are text, which a variable may set.
+private takesText(form: Form) -> bool = form match
+  Text -> true
+  Hidden -> true
+  _ -> false
+
+private withoutNewline(text: string) -> string =
+  if text.endsWith("\r\n") then text.dropRight(2) elif text.endsWith("\n") then text.dropRight(1) else text
+
+private named(text: string, names: Vector[string], oneOf: string) -> Result[int, string]
+  for (n, i) in names.zipWithIndex
+    if n == text then return Ok(i)
+  Err(s"${quoted(text)} is not $oneOf" + suggestion(text, names))
+
+private placeIn(source: string, p: Place) -> string = if p.line > 0 then s"$source:${p.line}:${p.column}" else source
+
+private keyOf(f: FieldShape) -> string = f.annotation[ConfigKey]().map(k -> k.name).getOrElse(f.name)
+
+private nameOf(v: VariantShape) -> string = v.annotation[ConfigKey]().map(k -> k.name).getOrElse(v.name)
+
+private tagOf(t: TypeShape) -> string = t.annotation[ConfigTag]().map(tag -> tag.key).getOrElse("type")
+
+// The derived reader: the variant, then each field of it, at its own type, every problem reported. A
+// field absent from the file and the environment takes its default, or its type's `whenMissing`, or
+// is read from nothing, which a section whose every setting has a default survives and anything else
+// reports as missing. A key no field has is a problem unless it begins with `_`. The value read is
+// then the type's to `validate`.
+derive FromConfig for T
+  static read(r: Reading) -> Option[T]
+    val shape = T.shape()
+    val chosen = r.variantOf(shape)?
+    val v = shape.variants(chosen)
+    val fields = if v.fieldCount == 0 && shape.variantCount > 1 && r.value.flatMap(
+      x -> x.asString
+    ).isDefined then Vector.empty[Field]() else r.objectFields()?
+    val tag = if shape.variantCount > 1 then tagOf(shape) else ""
+    val walk = T.walkShape(FieldWalk(r, chosen, fields, tag))
+    if walk.failed then return None
+    val value = T.build(Slots(chosen, walk.slots.toVector)) match
+      Ok(x) -> x
+      Err(m) -> return r.problem(m)
+    r.refused(value, value.validate(), walk.places.toVector)
+
+  static form(seen: Vector[string]) -> Form
+    val shape = T.shape()
+    if shape.variants.forall(v -> v.fieldCount == 0) then return Text
+    if shape.variantCount > 1 then return Choice(shape.name)
+    if seen.exists(n -> n == shape.name) then return Again(shape.name)
+    Section(shape.name, T.walkShape(FormWalk(seen :+ shape.name)).entries.toVector)
+
+private class FieldWalk(r: Reading, chosen: int, given: Vector[Field], tag: string)
+  var failed = false
+  val slots = Buffer[(int, Any)]()
+  val places = Buffer[(string, string, string)]()
+  private var active = false
+  private val keys = Buffer[string]()
+
+impl ShapeTypeVisitor for FieldWalk
+  variant(v: VariantShape) -> FieldWalk
+    active = v.index == chosen
+    self
+
+  finish(v: VariantShape) -> FieldWalk
+    if active then r.unknownKeys(given, keys.toVector, tag)
+    self
+
+impl FieldWalk
+  field[F: FromConfig](f: FieldShape) -> FieldWalk
+    if !active then return self
+    val key = keyOf(f)
+    keys.addOne(key)
+    val child = r.child(key, given)
+    if !child.isSet && (f.hasDefault || F.whenMissing().isDefined)
+      places.addOne((f.name, child.path, r.place))
+      return self
+    F.read(child) match
+      Some(x) -> slots.addOne((f.index, x))
+      None -> failed = true
+    places.addOne((f.name, child.path, if child.place == "" then r.place else child.place))
+    self
+
+private class Slots(chosen: int, slots: Vector[(int, Any)])
+  private var at = 0
+
+impl ShapeBuilder[string] for Slots
+  variant(t: TypeShape) -> Result[int, string] = Ok(chosen)
+
+  next(v: VariantShape) -> Result[Option[int], string]
+    if at == slots.length then return Ok(None)
+    at += 1
+    Ok(Some(slots(at - 1).0))
+
+  duplicate(f: FieldShape) -> string = s"`${f.name}` was read twice"
+
+impl Slots
+  field[F: FromConfig](f: FieldShape) -> Result[F, string] = slots(at - 1).1 match
+    x: F -> Ok(x)
+    _ -> Err(s"`${f.name}` was read as another type")
+
+  missing[F: FromConfig](f: FieldShape) -> Result[F, string] = F.whenMissing() match
+    Some(x) -> Ok(x)
+    None -> Err("missing")
+
+private class FormWalk(seen: Vector[string])
+  val entries = Buffer[Entry]()
+
+impl ShapeTypeVisitor for FormWalk
+  variant(v: VariantShape) -> FormWalk = self
+
+impl FormWalk
+  field[F: FromConfig](f: FieldShape) -> FormWalk
+    entries.addOne(Entry(keyOf(f), f.fieldType.text(), f.hasDefault || F.whenMissing().isDefined, F.form(seen)))
+    self

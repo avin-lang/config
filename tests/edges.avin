@@ -1,0 +1,97 @@
+module tests
+
+// The edges: Unicode, an empty document, deep nesting, a type that holds itself, null, and reading
+// that depends on nothing but its arguments.
+import dev.avinlang.config
+import dev.avinlang.config.{ConfigKey, FromConfig}
+
+data Greeting(
+    text: string,
+    words: Map[string, int] = Map.empty[string, int](),
+    @ConfigKey("größe") size: int = 0
+) derives FromConfig
+
+data Defaults(a: int = 1, b: string = "b", c: Option[int]) derives FromConfig
+
+data Holder(inner: Defaults) derives FromConfig
+
+data L5(value: int = 5) derives FromConfig
+data L4(next: L5) derives FromConfig
+data L3(next: L4) derives FromConfig
+data L2(next: L3) derives FromConfig
+data L1(next: L2) derives FromConfig
+
+data Chain(name: string, next: Option[Chain]) derives FromConfig
+
+data Nulls(a: Option[int] = Some(3), b: int = 1, c: Option[Defaults], d: Vector[int] = []) derives FromConfig
+
+@test("Unicode text, keys and positions, columns counted in characters")
+unicode()
+  val g = readOk[Greeting]("text = \"héllo 日本 🎉\"\nwords { \"日本\" = 2, café = 1 }\ngröße = 3")
+  assertEq(g.text, "héllo 日本 🎉")
+  assertEq(g.words.get("日本"), Some(2))
+  assertEq(g.size, 3)
+  assertEq(
+    problemsOf[Greeting]("text = \"日本\", wörds { x = y }"),
+    [
+      "app.hocon:1:14: wörds: unknown setting; did you mean words?"
+    ]
+  )
+  assertEq(problemsOf[Greeting]("text = é, größe = é"), ["app.hocon:1:19: größe: \"é\" is not an integer"])
+  assertEq(readOk[Greeting]("text = a", "APP", {"APP_GRÖßE": "4"}).size, 4)
+
+@test("an empty document is every default, and a missing setting for each required one")
+emptyDocument()
+  assertEq(s"${readOk[Defaults]("")}", "Defaults(1, b, None)")
+  assertEq(s"${readOk[Defaults]("  \n# only a comment\n")}", "Defaults(1, b, None)")
+  assertEq(s"${readOk[Holder]("")}", "Holder(Defaults(1, b, None))")
+  assertEq(problemsOf[Greeting](""), ["text: missing: set it in app.hocon"])
+
+@test("settings nested deeply, by objects and by dotted keys, and by variables")
+deepNesting()
+  assertEq(readOk[L1]("next.next.next.next.value = 9").next.next.next.next.value, 9)
+  assertEq(readOk[L1]("next { next { next { next { value = 8 } } } }").next.next.next.next.value, 8)
+  assertEq(readOk[L1]("").next.next.next.next.value, 5)
+  assertEq(readOk[L1]("", "X", {"X_NEXT_NEXT_NEXT_NEXT_VALUE": "7"}).next.next.next.next.value, 7)
+  assertEq(
+    problemsOf[L1]("next.next.next.next.value = v"),
+    ["app.hocon:1:29: next.next.next.next.value: \"v\" is not an integer"]
+  )
+  assertEq(
+    problemsOf[L1]("next.next.next.next.valeu = 1"),
+    ["app.hocon:1:21: next.next.next.next.valeu: unknown setting; did you mean value?"]
+  )
+
+@test("a type that holds itself is read as deep as the document goes")
+selfHolding()
+  var text = "name = n0"
+  for i in 1 ..< 60
+    text = s"name = n$i, next { $text }"
+  var c: Option[Chain] = Some(readOk[Chain](text))
+  var depth = 0
+  while c is Some(x)
+    depth += 1
+    c = x.next
+  assertEq(depth, 60)
+  assertEq(config.settings[Chain]("C").map(s -> s"${s.path} ${s.variable}"), ["name C_NAME", "next "])
+
+@test("null leaves an Option without a value, and is a problem for anything else")
+nulls()
+  assertEq(s"${readOk[Nulls]("a = null, c = null")}", "Nulls(None, 1, None, [])")
+  assertEq(
+    problemsOf[Nulls]("b = null, d = null, c { a = null }"),
+    [
+      "app.hocon:1:5: b: expected an integer, found null",
+      "app.hocon:1:29: c.a: expected an integer, found null",
+      "app.hocon:1:15: d: expected an array, found null"
+    ]
+  )
+  assertEq(problemsOf[Holder]("inner = null"), ["app.hocon:1:9: inner: expected an object, found null"])
+
+@test("reading depends on nothing but its arguments: the same text gives the same answer every time")
+noGlobalState()
+  val first = config.parse[Greeting]("text = a, size = x", "one.hocon")
+  val second = config.parse[Greeting]("text = b", "two.hocon")
+  val again = config.parse[Greeting]("text = a, size = x", "one.hocon")
+  assertEq(s"$first", s"$again")
+  assertEq(s"${second.map(g -> g.text)}", "Ok(b)")

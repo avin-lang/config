@@ -1,0 +1,83 @@
+module tests
+
+// `load`: the settings file read from disk, a file that does not exist with and without `optional`,
+// and references reading the process's own variables.
+import avin.fs
+import avin.process
+import avin.time.{Duration, seconds}
+import dev.avinlang.config
+import dev.avinlang.config.{FromConfig, Secret}
+
+data Service(name: string = "svc", port: int = 8080, home: Option[string]) derives FromConfig
+
+data Needs(url: string) derives FromConfig
+
+private inTempDir(body: (string) -> unit)
+  val dir = fs.createTempDir("config-test").ok.get
+  body(dir)
+  fs.removeAll(dir).ok.get
+
+@test("load reads the file it is given, and names it in problems")
+loadsAFile()
+  inTempDir(dir ->
+    val file = s"$dir/app.hocon"
+    fs.writeText(file, "name = api\nport = 81\n").ok.get
+    assertEq(s"${config.load[Service](file)}", "Ok(Service(api, 81, None))")
+    fs.writeText(file, "port = x\n").ok.get
+    assertEq(s"${config.load[Service](file).err.get}", s"$file:1:8: port: \"x\" is not an integer")
+  )
+
+@test("a required file that does not exist is one problem; an optional one leaves the defaults")
+missingFile()
+  inTempDir(dir ->
+    val file = s"$dir/none.hocon"
+    assertEq(config.load[Service](file).err.get.problems.map(p -> s"$p"), [s"$file: the file does not exist"])
+    assertEq(s"${config.load[Service](file, optional = true)}", "Ok(Service(svc, 8080, None))")
+    assertEq(
+      config.load[Needs](file, optional = true).err.get.problems.map(p -> s"$p"),
+      [s"url: missing: set it in $file"]
+    )
+  )
+
+@test("a file that cannot be read for another reason says why")
+unreadableFile()
+  inTempDir(dir ->
+    val shown = s"${config.load[Service](dir).err.get}"
+    assert(shown.startsWith(s"$dir: cannot read it: "), shown)
+  )
+
+@test("a reference in a loaded file reads the process's own variables")
+processVariables()
+  inTempDir(dir ->
+    val file = s"$dir/app.hocon"
+    fs.writeText(file, "home = ${?HOME}\n").ok.get
+    assertEq(config.load[Service](file).ok.get.home, process.env("HOME"))
+  )
+
+@test("a prefix no process variable has reads the file and defaults alone")
+unusedPrefix()
+  inTempDir(dir ->
+    val file = s"$dir/app.hocon"
+    fs.writeText(file, "port = 82\n").ok.get
+    assertEq(config.load[Service](file, env = "CONFIG_TEST_UNSET_PREFIX").ok.get.port, 82)
+  )
+
+@test("load reports every mistake in a file, one a line, each at its place")
+fourMistakes()
+  inTempDir(dir ->
+    val file = s"$dir/app.hocon"
+    fs.writeText(
+      file,
+      "port = eighty\ndatabase {\n  url = \"postgres://db/app\"\n  poolsize = 4\n}\nidle = 30\n"
+    ).ok.get
+    val shown = s"${config.load[AppSettings](file).err.get}".replace(dir + "/", "")
+    assertEq(
+      shown,
+      [
+        "app.hocon:1:8: port: \"eighty\" is not an integer",
+        "database.password: missing: set it in app.hocon",
+        "app.hocon:4:3: database.poolsize: unknown setting; did you mean poolSize?",
+        "app.hocon:6:8: idle: \"30\" has no unit: write 30s, 30ms or 30 minutes"
+      ].mkString("\n")
+    )
+  )

@@ -1,0 +1,137 @@
+module dev.avinlang.config
+
+// Typed settings for a program, read when it starts from a HOCON file and the environment. `load`
+// reads the file and the process's variables; `parse` reads text and variables given to it, and
+// depends on nothing else.
+
+import avin.fs
+import avin.io
+import avin.process
+import dev.avinlang.hocon
+
+// One thing wrong with settings: the setting's dotted path, where it was written, a file's
+// `app.hocon:3:7` or a variable's name, and what is wrong. A part that does not apply is empty.
+data Problem(path: string, place: string, message: string)
+
+// Shows as `place: path: message`, leaving out the empty parts.
+impl Display for Problem
+  display(out: Writer, spec: FormatSpec) =
+    out.writeField([place, path, message].filter(p -> p != "").mkString(": "), spec)
+
+// Every problem found reading settings, one a line where it is shown.
+data ConfigError(problems: Vector[Problem])
+
+impl Error for ConfigError
+  message -> string = problems.map(p -> s"$p").mkString("\n")
+
+// One setting a type has: its path, its type as the program writes it, whether it may be left out,
+// the variable that sets it (`""` where none does) and whether it is a `Secret`.
+data Setting(path: string, typeText: string, hasDefault: bool, variable: string, secret: bool)
+
+// The settings of type `A` in the file `file` and the process's variables. With `env`, a variable
+// of that prefix overrides the file's setting: `APP_DATABASE_POOL_SIZE` for `database.poolSize`. A
+// file that does not exist is a problem unless `optional`, when the settings are the variables' and
+// the defaults alone. A key of the file and a variable of the prefix that no setting has are
+// problems unless allowed. `${NAME}` in the file is the process's variable `NAME`, whether or not
+// `env` is given.
+load[A: FromConfig](
+    file: string,
+    env: string = "",
+    optional: bool = false,
+    allowUnknownKeys: bool = false,
+    allowUnknownVariables: bool = false
+) -> Result[A, ConfigError]
+  val text = fs.readText(file) match
+    Ok(t) -> t
+    Err(e) ->
+      if e.kind is io.NotFound
+        if optional then "" else return Err(ConfigError([Problem("", file, "the file does not exist")]))
+      else
+        return Err(ConfigError([Problem("", file, s"cannot read it: ${e.kind.description}")]))
+  parse[A](text, file, env, process.environment(), readText, allowUnknownKeys, allowUnknownVariables)
+
+private readText(file: string) -> Result[string, string] = fs.readText(file).mapErr(e -> e.kind.description)
+
+// The settings of type `A` in the HOCON `text`, named `source` in problems, with `variables` as the
+// environment: what `load` does, given everything it reads. `readFile` reads the file a secret's
+// `_FILE` variable names.
+parse[A: FromConfig](
+    text: string,
+    source: string = "settings",
+    env: string = "",
+    variables: Map[string, string] = Map.empty[string, string](),
+    readFile: (string) -> Result[string, string] = noFiles,
+    allowUnknownKeys: bool = false,
+    allowUnknownVariables: bool = false
+) -> Result[A, ConfigError]
+  val listed = settings[A](env)
+  val known = knownVariables(listed)
+  val ctx = Context(source, variables, readFile, allowUnknownKeys, known)
+  for (name, paths) in collisions(known)
+    ctx.add("", name, s"is the variable of more than one setting, ${paths.mkString(", ")}; rename one with @ConfigKey")
+  val doc = hocon.parse(text, source, name -> variables.get(name)) match
+    Ok(v) -> v
+    Err(e) -> return Err(
+      ConfigError([Problem("", if e.line > 0 then s"$source:${e.line}:${e.column}" else source, e.message)])
+    )
+  val result = A.read(Reading(ctx, "", Some(doc), env, ""))
+  if env != "" && !allowUnknownVariables
+    val start = env + "_"
+    val names = known.map(k -> k.0)
+    val words = names.map(n -> n.stripPrefix(start))
+    for name in variables.keys.sorted
+      if name.startsWith(start) && !names.exists(n -> n == name)
+        val near = suggestion(name.stripPrefix(start), words).replace("you mean ", s"you mean $start")
+        ctx.add("", name, "no setting has this variable" + near)
+  if ctx.problems.isEmpty
+    if result is Some(a) then return Ok(a)
+  Err(ConfigError(ctx.problems.toVector))
+
+// No files: a secret's `_FILE` variable is a problem.
+noFiles(file: string) -> Result[string, string] = Err("no files are read here")
+
+// The settings type `A` has, each leaf of its sections in order, with the variables that set them
+// under the prefix `env`, so a program can print its own help.
+settings[A: FromConfig](env: string = "") -> Vector[Setting]
+  val out = Buffer[Setting]()
+  val form = A.form(Vector.empty[string]())
+  listed(form, "", env, form.typeName, false, out)
+  out.toVector
+
+private listed(form: Form, path: string, variable: string, typeText: string, hasDefault: bool, out: Buffer[Setting])
+  form match
+    Section(_, entries) ->
+      for e in entries
+        val name = if variable == "" then "" else variable + "_" + variableWord(e.key)
+        listed(e.form, pathJoin(path, e.key), name, e.typeText, e.hasDefault, out)
+    Maybe(inner) -> listed(inner, path, variable, typeText, hasDefault, out)
+    Text -> out.addOne(Setting(path, typeText, hasDefault, variable, false))
+    Hidden -> out.addOne(Setting(path, typeText, hasDefault, variable, true))
+    Many(element) -> out.addOne(Setting(path, typeText, hasDefault, if takesText(element) then variable else "", false))
+    _ -> out.addOne(Setting(path, typeText, hasDefault, "", false))
+
+impl Form
+  // The name of the type described, where it has one.
+  typeName -> string = self match
+    Section(name, _) -> name
+    Choice(name) -> name
+    Again(name) -> name
+    _ -> ""
+
+// Each variable a setting has, with its path: a secret's `_FILE` variable too.
+private knownVariables(listed: Vector[Setting]) -> Vector[(string, string)]
+  val out = Buffer[(string, string)]()
+  for s in listed
+    if s.variable != ""
+      out.addOne((s.variable, s.path))
+      if s.secret then out.addOne((s.variable + "_FILE", s.path))
+  out.toVector
+
+// Each variable more than one setting has, with their paths, in the order first met.
+private collisions(known: Vector[(string, string)]) -> Vector[(string, Vector[string])]
+  val out = Buffer[(string, Vector[string])]()
+  for (name, _) in known
+    if out.exists(c -> c.0 == name) then continue
+    val paths = known.filter(k -> k.0 == name).map(k -> k.1).distinct
+    if paths.length > 1 then out.addOne((name, paths))
+  out.toVector

@@ -1,0 +1,326 @@
+module dev.avinlang.config
+
+// The types a setting is read as without a program writing anything: the built-in ones, `Option`,
+// `Vector`, `Map`, `Duration`, `ByteSize` and `Secret`. Each reads text the same from the file, from a
+// reference in the file and from a variable, so `"9090"` is an `int` wherever it is written.
+
+import avin.time.Duration
+
+impl FromConfig for bool
+  static read(r: Reading) -> Option[bool] = r.fromText("a boolean", parseBool)
+
+impl Validate for bool
+  validate() -> Vector[Invalid] = []
+
+impl FromConfig for int
+  static read(r: Reading) -> Option[int] = r.fromText("an integer", parseInt)
+
+impl Validate for int
+  validate() -> Vector[Invalid] = []
+
+impl FromConfig for long
+  static read(r: Reading) -> Option[long] = r.fromText("an integer", parseLong)
+
+impl Validate for long
+  validate() -> Vector[Invalid] = []
+
+impl FromConfig for real
+  static read(r: Reading) -> Option[real] = r.fromText("a number", parseReal)
+
+impl Validate for real
+  validate() -> Vector[Invalid] = []
+
+// A string is any text: a number or a boolean written without quotes is its text.
+impl FromConfig for string
+  static read(r: Reading) -> Option[string] = r.fromText("a string", t -> Ok(t))
+
+impl Validate for string
+  validate() -> Vector[Invalid] = []
+
+// An `Option` is `None` where the setting is written nowhere, is `null`, or is text set by an empty
+// variable; otherwise it is its value.
+impl[A: FromConfig] FromConfig for Option[A]
+  static read(r: Reading) -> Option[Option[A]]
+    if r.variableText is Some("") && takesText(A.form([])) then return Some(None)
+    if !r.isSet then return Some(None)
+    if r.variableText.isEmpty && r.value is Some(v) && v.isNull then return Some(None)
+    A.read(r).map(a -> Some(a))
+
+  static form(seen: Vector[string]) -> Form = Maybe(A.form(seen))
+
+impl[A] Validate for Option[A]
+  validate() -> Vector[Invalid] = []
+
+// A vector is an array, each element's path its index: `hosts[1]`. A vector of text is also written
+// as one string, its elements separated by commas, which is how a variable sets it.
+impl[A: FromConfig] FromConfig for Vector[A]
+  static read(r: Reading) -> Option[Vector[A]] = r.elements[A]()
+
+  static form(seen: Vector[string]) -> Form = Many(A.form(seen))
+
+impl[A] Validate for Vector[A]
+  validate() -> Vector[Invalid] = []
+
+// A type whose values are an object's keys, for a `Map`: a string as itself, and an `int` or a `long`
+// as its decimal digits.
+trait MapKey: Eq, Hash
+  static fromKey(key: string) -> Option[Self]
+
+  // What a key is, as a message says it: `an integer`.
+  static keyKind() -> string
+
+impl MapKey for string
+  static fromKey(key: string) -> Option[string] = Some(key)
+  static keyKind() -> string = "a string"
+
+impl MapKey for int
+  static fromKey(key: string) -> Option[int] = key.toIntOption()
+  static keyKind() -> string = "an integer"
+
+impl MapKey for long
+  static fromKey(key: string) -> Option[long] = key.toLongOption()
+  static keyKind() -> string = "an integer"
+
+// A map is an object whose keys the program does not know in advance; no variable sets it.
+impl[K: MapKey, A: FromConfig] FromConfig for Map[K, A]
+  static read(r: Reading) -> Option[Map[K, A]] = r.entries[K, A]()
+
+  static form(seen: Vector[string]) -> Form = Keyed(A.form(seen))
+
+impl[K, A] Validate for Map[K, A]
+  validate() -> Vector[Invalid] = []
+
+// A duration is a number and a unit, `30s`, `500ms`, `1.5 hours`; a number alone is refused, since
+// it could mean any unit.
+impl FromConfig for Duration
+  static read(r: Reading) -> Option[Duration] = r.fromText("a duration", parseDuration)
+
+impl Validate for Duration
+  validate() -> Vector[Invalid] = []
+
+// A number of bytes, read from a number and a unit: `512`, `10MB`, `16KiB`.
+data ByteSize(bytes: long)
+
+impl FromConfig for ByteSize
+  static read(r: Reading) -> Option[ByteSize] = r.fromText("a size in bytes", parseByteSize)
+
+impl Validate for ByteSize
+
+// The largest unit the size is a whole number of, binary first: `16KiB`, `10MB`, `0B`.
+impl Display for ByteSize
+  display(out: Writer, spec: FormatSpec) = out.writeField(sizeText(bytes), spec)
+
+// Text that is never shown: a password, a key, a token. It displays as `<secret>`, so neither a
+// message, nor interpolation, nor the derived display of a type holding it, shows its text;
+// `reveal` is the text, asked for by name.
+class Secret(text: string) derives Eq, Hash
+  reveal -> string = text
+
+impl Display for Secret
+  display(out: Writer, spec: FormatSpec) = out.writeField("<secret>", spec)
+
+impl Debug for Secret
+  debug(out: Writer, spec: FormatSpec) = out.writeField("Secret(<secret>)", spec)
+
+// A secret is read from its variable, or from the file named by its variable with `_FILE` after it,
+// one trailing new line taken off, as a container's secrets are mounted; setting both is a problem.
+impl FromConfig for Secret
+  static read(r: Reading) -> Option[Secret] = r.secretText().map(t -> Secret(t))
+
+  static form(seen: Vector[string]) -> Form = Hidden
+
+impl Validate for Secret
+
+// `true` and `false`, and `yes`, `no`, `on` and `off`.
+parseBool(text: string) -> Result[bool, string] = text match
+  "true" | "yes" | "on" -> Ok(true)
+  "false" | "no" | "off" -> Ok(false)
+  _ -> Err(s"${quoted(text)} is not a boolean: write true or false")
+
+parseInt(text: string) -> Result[int, string] = text.toIntOption() match
+  Some(n) -> Ok(n)
+  None -> Err(
+    if text.toLongOption().isDefined then s"$text does not fit an int" else s"${quoted(text)} is not an integer"
+  )
+
+parseLong(text: string) -> Result[long, string] = text.toLongOption() match
+  Some(n) -> Ok(n)
+  None -> Err(if isWhole(text) then s"$text does not fit a long" else s"${quoted(text)} is not an integer")
+
+parseReal(text: string) -> Result[real, string] = text.toRealOption() match
+  Some(x) -> Ok(x)
+  None -> Err(s"${quoted(text)} is not a number")
+
+private isWhole(text: string) -> bool =
+  text.stripPrefix("-").nonEmpty && text.stripPrefix("-").forall(c -> '0' <= c <= '9')
+
+// A duration from a number, which may have a fraction, and a unit, with or without a space between:
+// `ns`, `us`, `ms`, `s`, `m`, `h` and `d`, or their names, `seconds`, `minute`. It is exact, so a
+// duration finer than a microsecond is refused rather than rounded.
+parseDuration(text: string) -> Result[Duration, string]
+  val (number, suffix) = numberAndUnit(text)
+  if number == "" then return Err(
+    s"${quoted(text)} is not a duration: write a number and a unit, such as 30s, 500ms or 5 minutes"
+  )
+  if suffix == "" then return Err(s"${quoted(text)} has no unit: write ${number}s, ${number}ms or $number minutes")
+  val nanos = durationUnit(suffix) match
+    Some(n) -> n
+    None -> return Err(s"${quoted(text)} has the unknown unit ${quoted(suffix)}: use ns, us, ms, s, m, h or d")
+  val total = exactly(number, nanos) match
+    Some(n) -> n
+    None -> return Err(s"${quoted(text)} is finer than a nanosecond")
+  if !(total % BigInt(1000)).isZero then return Err(s"${quoted(text)} is finer than a microsecond")
+  (total / BigInt(1000)).toLongOption match
+    Some(us) -> Ok(Duration(us))
+    None -> Err(s"${quoted(text)} is too long")
+
+// A size from a number, which may have a fraction, and a unit: `B`, `kB` and `K` or `KiB` (1,000 and
+// 1,024 bytes), and so on up to `EB` and `E` or `EiB`, or their names; a number alone is bytes.
+parseByteSize(text: string) -> Result[ByteSize, string]
+  val (number, suffix) = numberAndUnit(text)
+  if number == "" then return Err(s"${quoted(text)} is not a size: write a number and a unit, such as 512KiB or 10MB")
+  val scale = if suffix == "" then Some(BigInt(1)) else sizeUnit(suffix)
+  val one = scale match
+    Some(n) -> n
+    None -> return Err(
+      s"${quoted(text)} has the unknown unit ${quoted(suffix)}: use B, kB, MB, GB, TB, KiB, MiB, GiB or TiB"
+    )
+  val total = exactly(number, one) match
+    Some(n) -> n
+    None -> return Err(s"${quoted(text)} is not a whole number of bytes")
+  total.toLongOption match
+    Some(n) -> Ok(ByteSize(n))
+    None -> Err(s"${quoted(text)} is too large")
+
+// `text` as its number, digits with an optional fraction, and the unit after it; the number is empty
+// where the text does not begin with one.
+private numberAndUnit(text: string) -> (string, string)
+  val t = text.trim
+  val number = t.takeWhile(c -> '0' <= c <= '9' || c == '.')
+  val digits = number.filter(c -> c != '.')
+  if digits == "" || number.count(c -> c == '.') > 1 then return ("", "")
+  (number, t.drop(number.charCount).trim)
+
+// `number` times `one`, where that is a whole number.
+private exactly(number: string, one: BigInt) -> Option[BigInt]
+  val (whole, fraction) = number.splitOnce(".").getOrElse((number, ""))
+  val scaled = BigInt(whole + fraction) * one
+  val divisor = BigInt(10).pow(fraction.charCount)
+  if (scaled % divisor).isZero then Some(scaled / divisor) else None
+
+private exactly(number: string, one: long) -> Option[BigInt] = exactly(number, BigInt(one))
+
+private durationUnit(suffix: string) -> Option[long] = suffix match
+  "ns" | "nano" | "nanos" | "nanosecond" | "nanoseconds" -> Some(1)
+  "us" | "micro" | "micros" | "microsecond" | "microseconds" -> Some(1000)
+  "ms" | "milli" | "millis" | "millisecond" | "milliseconds" -> Some(1000000)
+  "s" | "second" | "seconds" -> Some(1000000000)
+  "m" | "minute" | "minutes" -> Some(60000000000)
+  "h" | "hour" | "hours" -> Some(3600000000000)
+  "d" | "day" | "days" -> Some(86400000000000)
+  _ -> None
+
+private sizeUnit(suffix: string) -> Option[BigInt] = suffix match
+  "B" | "b" | "byte" | "bytes" -> Some(BigInt(1))
+  "kB" | "kilobyte" | "kilobytes" -> Some(BigInt(1000))
+  "MB" | "megabyte" | "megabytes" -> Some(BigInt(1000).pow(2))
+  "GB" | "gigabyte" | "gigabytes" -> Some(BigInt(1000).pow(3))
+  "TB" | "terabyte" | "terabytes" -> Some(BigInt(1000).pow(4))
+  "PB" | "petabyte" | "petabytes" -> Some(BigInt(1000).pow(5))
+  "EB" | "exabyte" | "exabytes" -> Some(BigInt(1000).pow(6))
+  "K" | "k" | "Ki" | "KiB" | "kibibyte" | "kibibytes" -> Some(BigInt(1024))
+  "M" | "m" | "Mi" | "MiB" | "mebibyte" | "mebibytes" -> Some(BigInt(1024).pow(2))
+  "G" | "g" | "Gi" | "GiB" | "gibibyte" | "gibibytes" -> Some(BigInt(1024).pow(3))
+  "T" | "t" | "Ti" | "TiB" | "tebibyte" | "tebibytes" -> Some(BigInt(1024).pow(4))
+  "P" | "p" | "Pi" | "PiB" | "pebibyte" | "pebibytes" -> Some(BigInt(1024).pow(5))
+  "E" | "e" | "Ei" | "EiB" | "exbibyte" | "exbibytes" -> Some(BigInt(1024).pow(6))
+  _ -> None
+
+private sizeText(bytes: long) -> string
+  if bytes == 0 then return "0B"
+  for (size, name) in [
+    (long(1) << 60, "EiB"),
+    (long(1) << 50, "PiB"),
+    (long(1) << 40, "TiB"),
+    (long(1) << 30, "GiB"),
+    (long(1) << 20, "MiB"),
+    (long(1) << 10, "KiB")
+  ]
+    if bytes % size == 0 then return s"${bytes / size}$name"
+  for (size, name) in [
+    (long(1000000000000000000), "EB"),
+    (long(1000000000000000), "PB"),
+    (long(1000000000000), "TB"),
+    (long(1000000000), "GB"),
+    (long(1000000), "MB"),
+    (long(1000), "kB")
+  ]
+    if bytes % size == 0 then return s"${bytes / size}$name"
+  s"${bytes}B"
+
+// `text` between double quotes, a quote, a backslash and a control character escaped.
+private quoted(text: string) -> string
+  val out = StringWriter()
+  out.write("\"")
+  for c in text.charIterator()
+    if c == '"' || c == '\\' then out.write(s"\\$c")
+    elif c == '\n' then out.write("\\n")
+    elif c == '\t' then out.write("\\t")
+    elif int(c) < 32 then out.write(s"\\u{${int(c)}}")
+    else out.write(c.toString())
+  out.write("\"")
+  out.text
+
+// `; did you mean x?` for the one of `known` nearest `word`, where one is near enough to be a typing
+// slip or begins with it, and nothing otherwise.
+private suggestion(word: string, known: Vector[string]) -> string
+  var best = ""
+  var bestDistance = int.MaxValue
+  for k in known
+    val d = distance(word.toLower, k.toLower)
+    if d < bestDistance
+      best = k
+      bestDistance = d
+  val limit = if word.charCount < 4 then 1 else (word.charCount + 2) / 3
+  if best != "" && bestDistance <= limit then return s"; did you mean $best?"
+  if word.charCount >= 3
+    if known.find(k -> k.toLower.startsWith(word.toLower)) is Some(k) then return s"; did you mean $k?"
+  ""
+
+// The number of characters to insert, remove or change to turn `a` into `b`.
+private distance(a: string, b: string) -> int
+  val x = a.charIterator().toVector
+  val y = b.charIterator().toVector
+  var row = Vector.tabulate(y.length + 1, j -> j)
+  for i in 0 ..< x.length
+    val next = Buffer[int]()
+    next.addOne(i + 1)
+    for j in 0 ..< y.length
+      val change = row(j) + (if x(i) == y(j) then 0 else 1)
+      next.addOne(min(min(row(j + 1) + 1, next(j) + 1), change))
+    row = next.toVector
+  row(y.length)
+
+// A key as a variable names it: its words, which camel case or any character but a letter or a digit
+// separates, upper case and joined by `_`: `poolSize` is `POOL_SIZE`, `HTTPPort` is `HTTP_PORT`.
+variableWord(key: string) -> string
+  val chars = key.charIterator().toVector
+  val out = StringWriter()
+  for i in 0 ..< chars.length
+    val c = chars(i)
+    if !c.isLetterOrDigit
+      out.write("_")
+      continue
+    if i > 0 && c.isUpper
+      val before = chars(i - 1)
+      val after = if i + 1 < chars.length then chars(i + 1) else ' '
+      if before.isLower || before.isDigit || before.isUpper && after.isLower then out.write("_")
+    out.write(c.toUpper.toString())
+  out.text
+
+// A path with `key` after it: `database.poolSize`. A key that is not a plain name is quoted:
+// `labels."eu.west"`.
+private pathJoin(path: string, key: string) -> string
+  val plain = key.nonEmpty && key.forall(c -> c.isLetterOrDigit || c == '_' || c == '-')
+  val part = if plain then key else quoted(key)
+  if path == "" then part else s"$path.$part"
