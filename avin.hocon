@@ -1,0 +1,1 @@
+package { name = "config", version = "0.0.0", description = "Typed settings for a program: read from a HOCON file and the environment when it starts" }
