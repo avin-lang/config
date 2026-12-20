@@ -128,7 +128,7 @@ allowUnknownVariables()
   val r = config.parse[Server]("", "app.hocon", "APP", {"APP_PROT": "1"}, allowUnknownVariables = true)
   assertEq(r.map(s -> s.port), Ok(8080))
   val shown = s"${config.parse[Server]("", "app.hocon", "APP", {"APP_PROT": "hunter2"}).err.get}"
-  assert(!shown.contains("hunter2"))
+  assert(not shown.contains("hunter2"))
 
 @test("without a prefix no variable overrides the file, and none is reported")
 noPrefix()

@@ -79,10 +79,10 @@ private class Context(
   add(path: string, place: string, message: string) = problems.addOne(Problem(path, place, message))
 
   // Whether a variable is set for the setting at `path`, or for one inside it.
-  anySet(path: string) -> bool = known.exists(k -> env.get(k.0).isDefined && within(k.1, path))
+  anySet(path: string) -> bool = known.exists(k -> env.get(k.0).isDefined and within(k.1, path))
 
 private within(inner: string, path: string) -> bool =
-  path == "" || inner == path || inner.startsWith(path + ".")
+  path == "" or inner == path or inner.startsWith(path + ".")
 
 // One setting being read: its path, the value the file has for it, the variable that may set it, `""`
 // where none may, and where it came from.
@@ -93,7 +93,7 @@ class Reading private (ctx: Context, val path: string, val value: Option[Value],
     if origin != "" then return origin
     if variableText.isDefined then return variable
     val named = variable + "_FILE"
-    if variable != "" && ctx.env.get(named).isDefined && ctx.known.exists(k -> k.0 == named) then return named
+    if variable != "" and ctx.env.get(named).isDefined and ctx.known.exists(k -> k.0 == named) then return named
     value match
       Some(v) -> placeIn(ctx.source, v.place)
       None -> ""
@@ -117,7 +117,7 @@ class Reading private (ctx: Context, val path: string, val value: Option[Value],
 
   // Whether the setting is written anywhere: in the file, by its variable, or by a variable of a
   // setting inside it.
-  isSet -> bool = value.isDefined || variable != "" && ctx.anySet(path)
+  isSet -> bool = value.isDefined or variable != "" and ctx.anySet(path)
 
   private problemAt[A](at: string, message: string) -> Option[A]
     ctx.add(path, at, message)
@@ -145,7 +145,7 @@ class Reading private (ctx: Context, val path: string, val value: Option[Value],
       val fileVariable = variable + "_FILE"
       val direct = ctx.env.get(variable)
       val named = ctx.env.get(fileVariable)
-      if direct.isDefined && named.isDefined
+      if direct.isDefined and named.isDefined
         return problemAt(variable, s"$variable and $fileVariable are both set; set one of them")
       if named is Some(file)
         return ctx.readFile(file) match
@@ -175,7 +175,7 @@ class Reading private (ctx: Context, val path: string, val value: Option[Value],
   unknownKeys(fields: Vector[Field], keys: Vector[string], tag: string)
     if ctx.allowUnknownKeys then return
     for f in fields
-      if f.key == tag || f.key.startsWith("_") || keys.exists(k -> k == f.key) then continue
+      if f.key == tag or f.key.startsWith("_") or keys.exists(k -> k == f.key) then continue
       ctx.add(pathJoin(path, f.key), placeIn(ctx.source, f.keyPlace), "unknown setting" + suggestion(f.key, keys))
 
   // The variant a value of `t` is: an enumeration's by its name, a type of one variant its only one,
@@ -222,13 +222,13 @@ class Reading private (ctx: Context, val path: string, val value: Option[Value],
   // from a string, its variable's included, split at its commas.
   elements[A: FromConfig]() -> Option[Vector[A]]
     val textual = takesText(A.form([]))
-    if textual && variableText is Some(t) then return each[A](textReadings(t, variable))
+    if textual and variableText is Some(t) then return each[A](textReadings(t, variable))
     val v = value match
       Some(v) -> v
       None -> return missing(false)
     if v.asVector is Some(items)
       return each[A](Vector.tabulate(items.length, i -> Reading(ctx, s"$path[$i]", Some(items(i)), "", "")))
-    if textual && v.asString is Some(t) then return each[A](textReadings(t, place))
+    if textual and v.asString is Some(t) then return each[A](textReadings(t, place))
     if v.isNull then return problem("expected an array, found null")
     problem(s"expected an array, found ${v.kindName}")
 
@@ -307,7 +307,7 @@ derive FromConfig for T
     val shape = T.shape()
     val chosen = r.variantOf(shape)?
     val v = shape.variants(chosen)
-    val fields = if v.fieldCount == 0 && shape.variantCount > 1 && r.value.flatMap(
+    val fields = if v.fieldCount == 0 and shape.variantCount > 1 and r.value.flatMap(
       x -> x.asString
     ).isDefined then Vector.empty[Field]() else r.objectFields()?
     val tag = if shape.variantCount > 1 then tagOf(shape) else ""
@@ -343,11 +343,11 @@ impl ShapeTypeVisitor for FieldWalk
 
 impl FieldWalk
   field[F: FromConfig](f: FieldShape) -> FieldWalk
-    if !active then return self
+    if not active then return self
     val key = keyOf(f)
     keys.addOne(key)
     val child = r.child(key, given)
-    if !child.isSet && (f.hasDefault || F.whenMissing().isDefined)
+    if not child.isSet and (f.hasDefault or F.whenMissing().isDefined)
       places.addOne((f.name, child.path, r.place))
       return self
     F.read(child) match
@@ -386,5 +386,5 @@ impl ShapeTypeVisitor for FormWalk
 
 impl FormWalk
   field[F: FromConfig](f: FieldShape) -> FormWalk
-    entries.addOne(Entry(keyOf(f), f.fieldType.text(), f.hasDefault || F.whenMissing().isDefined, F.form(seen)))
+    entries.addOne(Entry(keyOf(f), f.fieldType.text(), f.hasDefault or F.whenMissing().isDefined, F.form(seen)))
     self

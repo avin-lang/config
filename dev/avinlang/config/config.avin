@@ -75,12 +75,12 @@ parse[A: FromConfig](
       ConfigError([Problem("", if e.line > 0 then s"$source:${e.line}:${e.column}" else source, e.message)])
     )
   val result = A.read(Reading(ctx, "", Some(doc), env, ""))
-  if env != "" && !allowUnknownVariables
+  if env != "" and not allowUnknownVariables
     val start = env + "_"
     val names = known.map(k -> k.0)
     val words = names.map(n -> n.stripPrefix(start))
     for name in variables.keys.sorted
-      if name.startsWith(start) && !names.exists(n -> n == name)
+      if name.startsWith(start) and not names.exists(n -> n == name)
         val near = suggestion(name.stripPrefix(start), words).replace("you mean ", s"you mean $start")
         ctx.add("", name, "no setting has this variable" + near)
   if ctx.problems.isEmpty

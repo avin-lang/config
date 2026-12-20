@@ -41,9 +41,9 @@ impl Validate for string
 // variable; otherwise it is its value.
 impl[A: FromConfig] FromConfig for Option[A]
   static read(r: Reading) -> Option[Option[A]]
-    if r.variableText is Some("") && takesText(A.form([])) then return Some(None)
-    if !r.isSet then return Some(None)
-    if r.variableText.isEmpty && r.value is Some(v) && v.isNull then return Some(None)
+    if r.variableText is Some("") and takesText(A.form([])) then return Some(None)
+    if not r.isSet then return Some(None)
+    if r.variableText.isEmpty and r.value is Some(v) and v.isNull then return Some(None)
     A.read(r).map(a -> Some(a))
 
   static form(seen: Vector[string]) -> Form = Maybe(A.form(seen))
@@ -152,7 +152,7 @@ parseReal(text: string) -> Result[real, string] = text.toRealOption() match
   None -> Err(s"${quoted(text)} is not a number")
 
 private isWhole(text: string) -> bool =
-  text.stripPrefix("-").nonEmpty && text.stripPrefix("-").forall(c -> '0' <= c <= '9')
+  text.stripPrefix("-").nonEmpty and text.stripPrefix("-").forall(c -> '0' <= c <= '9')
 
 // A duration from a number, which may have a fraction, and a unit, with or without a space between:
 // `ns`, `us`, `ms`, `s`, `m`, `h` and `d`, or their names, `seconds`, `minute`. It is exact, so a
@@ -169,7 +169,7 @@ parseDuration(text: string) -> Result[Duration, string]
   val total = exactly(number, nanos) match
     Some(n) -> n
     None -> return Err(s"${quoted(text)} is finer than a nanosecond")
-  if !(total % BigInt(1000)).isZero then return Err(s"${quoted(text)} is finer than a microsecond")
+  if not (total rem BigInt(1000)).isZero then return Err(s"${quoted(text)} is finer than a microsecond")
   (total / BigInt(1000)).toLongOption match
     Some(us) -> Ok(Duration(us))
     None -> Err(s"${quoted(text)} is too long")
@@ -196,9 +196,9 @@ parseByteSize(text: string) -> Result[ByteSize, string]
 // where the text does not begin with one.
 private numberAndUnit(text: string) -> (string, string)
   val t = text.trim
-  val number = t.takeWhile(c -> '0' <= c <= '9' || c == '.')
+  val number = t.takeWhile(c -> '0' <= c <= '9' or c == '.')
   val digits = number.filter(c -> c != '.')
-  if digits == "" || number.count(c -> c == '.') > 1 then return ("", "")
+  if digits == "" or number.count(c -> c == '.') > 1 then return ("", "")
   (number, t.drop(number.charCount).trim)
 
 // `number` times `one`, where that is a whole number.
@@ -206,7 +206,7 @@ private exactly(number: string, one: BigInt) -> Option[BigInt]
   val (whole, fraction) = number.splitOnce(".").getOrElse((number, ""))
   val scaled = BigInt(whole + fraction) * one
   val divisor = BigInt(10).pow(fraction.charCount)
-  if (scaled % divisor).isZero then Some(scaled / divisor) else None
+  if (scaled rem divisor).isZero then Some(scaled / divisor) else None
 
 private exactly(number: string, one: long) -> Option[BigInt] = exactly(number, BigInt(one))
 
@@ -246,7 +246,7 @@ private sizeText(bytes: long) -> string
     (long(1) << 20, "MiB"),
     (long(1) << 10, "KiB")
   ]
-    if bytes % size == 0 then return s"${bytes / size}$name"
+    if bytes rem size == 0 then return s"${bytes / size}$name"
   for (size, name) in [
     (long(1000000000000000000), "EB"),
     (long(1000000000000000), "PB"),
@@ -255,7 +255,7 @@ private sizeText(bytes: long) -> string
     (long(1000000), "MB"),
     (long(1000), "kB")
   ]
-    if bytes % size == 0 then return s"${bytes / size}$name"
+    if bytes rem size == 0 then return s"${bytes / size}$name"
   s"${bytes}B"
 
 // `text` between double quotes, a quote, a backslash and a control character escaped.
@@ -263,7 +263,7 @@ private quoted(text: string) -> string
   val out = StringWriter()
   out.write("\"")
   for c in text.charIterator()
-    if c == '"' || c == '\\' then out.write(s"\\$c")
+    if c == '"' or c == '\\' then out.write(s"\\$c")
     elif c == '\n' then out.write("\\n")
     elif c == '\t' then out.write("\\t")
     elif int(c) < 32 then out.write(s"\\u{${int(c)}}")
@@ -282,7 +282,7 @@ private suggestion(word: string, known: Vector[string]) -> string
       best = k
       bestDistance = d
   val limit = if word.charCount < 4 then 1 else (word.charCount + 2) / 3
-  if best != "" && bestDistance <= limit then return s"; did you mean $best?"
+  if best != "" and bestDistance <= limit then return s"; did you mean $best?"
   if word.charCount >= 3
     if known.find(k -> k.toLower.startsWith(word.toLower)) is Some(k) then return s"; did you mean $k?"
   ""
@@ -308,19 +308,19 @@ variableWord(key: string) -> string
   val out = StringWriter()
   for i in 0 ..< chars.length
     val c = chars(i)
-    if !c.isLetterOrDigit
+    if not c.isLetterOrDigit
       out.write("_")
       continue
-    if i > 0 && c.isUpper
+    if i > 0 and c.isUpper
       val before = chars(i - 1)
       val after = if i + 1 < chars.length then chars(i + 1) else ' '
-      if before.isLower || before.isDigit || before.isUpper && after.isLower then out.write("_")
+      if before.isLower or before.isDigit or before.isUpper and after.isLower then out.write("_")
     out.write(c.toUpper.toString())
   out.text
 
 // A path with `key` after it: `database.poolSize`. A key that is not a plain name is quoted:
 // `labels."eu.west"`.
 private pathJoin(path: string, key: string) -> string
-  val plain = key.nonEmpty && key.forall(c -> c.isLetterOrDigit || c == '_' || c == '-')
+  val plain = key.nonEmpty and key.forall(c -> c.isLetterOrDigit or c == '_' or c == '-')
   val part = if plain then key else quoted(key)
   if path == "" then part else s"$path.$part"
