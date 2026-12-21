@@ -55,9 +55,11 @@ in its `avin.hocon`:
 
 ```hocon
 dependencies {
-  config { git = "github.com/avin-lang/config", version = "0.0.1" }
+  config { git = "github.com/avin-lang/config", version = "0.0.2" }
 }
 ```
+
+It needs avin 0.0.81 or later.
 
 It reads HOCON with the [hocon](https://github.com/avin-lang/hocon) package, which binds the Sysl
 package of that name, so **building a program that uses it needs the `sysl` command** on the machine,
