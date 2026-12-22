@@ -74,11 +74,11 @@ impl MapKey for string
   static keyKind() -> string = "a string"
 
 impl MapKey for int
-  static fromKey(key: string) -> Option[int] = key.toIntOption()
+  static fromKey(key: string) -> Option[int] = key.toIntOption
   static keyKind() -> string = "an integer"
 
 impl MapKey for long
-  static fromKey(key: string) -> Option[long] = key.toLongOption()
+  static fromKey(key: string) -> Option[long] = key.toLongOption
   static keyKind() -> string = "an integer"
 
 // A map is an object whose keys the program does not know in advance; no variable sets it.
@@ -137,17 +137,17 @@ parseBool(text: string) -> Result[bool, string] = text match
   "false" | "no" | "off" -> Ok(false)
   _ -> Err(s"${quoted(text)} is not a boolean: write true or false")
 
-parseInt(text: string) -> Result[int, string] = text.toIntOption() match
+parseInt(text: string) -> Result[int, string] = text.toIntOption match
   Some(n) -> Ok(n)
   None -> Err(
-    if text.toLongOption().isDefined then s"$text does not fit an int" else s"${quoted(text)} is not an integer"
+    if text.toLongOption.isDefined then s"$text does not fit an int" else s"${quoted(text)} is not an integer"
   )
 
-parseLong(text: string) -> Result[long, string] = text.toLongOption() match
+parseLong(text: string) -> Result[long, string] = text.toLongOption match
   Some(n) -> Ok(n)
   None -> Err(if isWhole(text) then s"$text does not fit a long" else s"${quoted(text)} is not an integer")
 
-parseReal(text: string) -> Result[real, string] = text.toRealOption() match
+parseReal(text: string) -> Result[real, string] = text.toRealOption match
   Some(x) -> Ok(x)
   None -> Err(s"${quoted(text)} is not a number")
 

@@ -17,7 +17,7 @@ data Port(number: int)
 impl FromConfig for Port
   static read(r: Reading) -> Option[Port] = r.fromText("a port", text -> portOf(text))
 
-portOf(text: string) -> Result[Port, string] = text.toIntOption() match
+portOf(text: string) -> Result[Port, string] = text.toIntOption match
   Some(n) -> if 1 <= n <= 65535 then Ok(Port(n)) else Err(s"$n is not a port: use 1 to 65535")
   None -> Err(s"\"$text\" is not a port")
 
