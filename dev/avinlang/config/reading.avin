@@ -304,7 +304,7 @@ private tagOf(t: TypeShape) -> string = t.annotation[ConfigTag]().map(tag -> tag
 // then the type's to `validate`.
 derive FromConfig for T
   static read(r: Reading) -> Option[T]
-    val shape = T.shape()
+    val shape = T.shape
     val chosen = r.variantOf(shape)?
     val v = shape.variants(chosen)
     val fields = if v.fieldCount == 0 and shape.variantCount > 1 and r.value.flatMap(
@@ -319,7 +319,7 @@ derive FromConfig for T
     r.refused(value, value.validate(), walk.places.toVector)
 
   static form(seen: Vector[string]) -> Form
-    val shape = T.shape()
+    val shape = T.shape
     if shape.variants.forall(v -> v.fieldCount == 0) then return Text
     if shape.variantCount > 1 then return Choice(shape.name)
     if seen.exists(n -> n == shape.name) then return Again(shape.name)
@@ -347,7 +347,7 @@ impl FieldWalk
     val key = keyOf(f)
     keys.addOne(key)
     val child = r.child(key, given)
-    if not child.isSet and (f.hasDefault or F.whenMissing().isDefined)
+    if not child.isSet and (f.hasDefault or F.whenMissing.isDefined)
       places.addOne((f.name, child.path, r.place))
       return self
     F.read(child) match
@@ -374,7 +374,7 @@ impl Slots
     x: F -> Ok(x)
     _ -> Err(s"`${f.name}` was read as another type")
 
-  missing[F: FromConfig](f: FieldShape) -> Result[F, string] = F.whenMissing() match
+  missing[F: FromConfig](f: FieldShape) -> Result[F, string] = F.whenMissing match
     Some(x) -> Ok(x)
     None -> Err("missing")
 
@@ -386,5 +386,5 @@ impl ShapeTypeVisitor for FormWalk
 
 impl FormWalk
   field[F: FromConfig](f: FieldShape) -> FormWalk
-    entries.addOne(Entry(keyOf(f), f.fieldType.text(), f.hasDefault or F.whenMissing().isDefined, F.form(seen)))
+    entries.addOne(Entry(keyOf(f), f.fieldType.text(), f.hasDefault or F.whenMissing.isDefined, F.form(seen)))
     self

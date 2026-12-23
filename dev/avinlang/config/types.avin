@@ -267,7 +267,7 @@ private quoted(text: string) -> string
     elif c == '\n' then out.write("\\n")
     elif c == '\t' then out.write("\\t")
     elif int(c) < 32 then out.write(s"\\u{${int(c)}}")
-    else out.write(c.toString())
+    else out.write(c.toString)
   out.write("\"")
   out.text
 
@@ -315,7 +315,7 @@ variableWord(key: string) -> string
       val before = chars(i - 1)
       val after = if i + 1 < chars.length then chars(i + 1) else ' '
       if before.isLower or before.isDigit or before.isUpper and after.isLower then out.write("_")
-    out.write(c.toUpper.toString())
+    out.write(c.toUpper.toString)
   out.text
 
 // A path with `key` after it: `database.poolSize`. A key that is not a plain name is quoted:
