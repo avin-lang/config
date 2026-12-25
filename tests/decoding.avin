@@ -14,7 +14,7 @@ data Outer(
     inner: Inner,
     maybe: Option[Inner],
     many: Vector[Inner] = [],
-    byName: Map[string, int] = Map.empty[string, int]()
+    byName: Map[string, int] = Map.empty[string, int](),
 ) derives FromConfig
 
 data Level derives FromConfig
@@ -34,11 +34,18 @@ data Box[A](value: A) derives FromConfig
 
 data Boxes(ints: Box[int], nested: Box[Box[string]]) derives FromConfig
 
-data Renamed(@ConfigKey("pool_size") poolSize: int, @ConfigKey("max-conns") maxConns: int = 4) derives FromConfig
+data Renamed(
+    @ConfigKey("pool_size") poolSize: int,
+    @ConfigKey("max-conns") maxConns: int = 4,
+) derives FromConfig
 
 data Listener(port: Port, backup: Option[Port], ports: Vector[Port] = []) derives FromConfig
 
-data Timing(idle: Duration, sizes: Vector[ByteSize] = [], limit: ByteSize = ByteSize(0)) derives FromConfig
+data Timing(
+    idle: Duration,
+    sizes: Vector[ByteSize] = [],
+    limit: ByteSize = ByteSize(0),
+) derives FromConfig
 
 data Longs(ids: Map[long, string]) derives FromConfig
 
@@ -46,8 +53,14 @@ data Longs(ids: Map[long, string]) derives FromConfig
 builtInKinds()
   val k = readOk[Kinds]("b = true, i = -42, l = 9000000000, r = 2.5, s = hello")
   assertEq(s"$k", "Kinds(true, -42, 9000000000, 2.5, hello)")
-  assertEq(s"${readOk[Kinds]("b = yes, i = 0, l = -1, r = 3, s = \"a b\"")}", "Kinds(true, 0, -1, 3, a b)")
-  assertEq(s"${readOk[Kinds]("b = off, i = 1, l = 1, r = 1e3, s = 12")}", "Kinds(false, 1, 1, 1000, 12)")
+  assertEq(
+    s"${readOk[Kinds]("b = yes, i = 0, l = -1, r = 3, s = \"a b\"")}",
+    "Kinds(true, 0, -1, 3, a b)",
+  )
+  assertEq(
+    s"${readOk[Kinds]("b = off, i = 1, l = 1, r = 1e3, s = 12")}",
+    "Kinds(false, 1, 1, 1000, 12)",
+  )
 
 @test("a quoted number, boolean or real is read as the setting's type, the same value as a reference gives")
 quotedText()
@@ -63,19 +76,17 @@ badKinds()
       "app.hocon:1:16: i: \"1.5\" is not an integer",
       "app.hocon:1:25: l: 99999999999999999999 does not fit a long",
       "app.hocon:1:51: r: \"abc\" is not a number",
-      "app.hocon:1:60: s: expected a string, found an array"
-    ]
+      "app.hocon:1:60: s: expected a string, found an array",
+    ],
   )
   assertEq(
     problemsOf[Kinds]("b = true, i = 3000000000, l = 1, r = 1, s = x"),
-    ["app.hocon:1:15: i: 3000000000 does not fit an int"]
+    ["app.hocon:1:15: i: 3000000000 does not fit an int"],
   )
 
 @test("nested data, an Option, a Vector and a Map, with defaults where they are left out")
 collections()
-  val o = readOk[Outer](
-    "inner { name = a }\nmany = [{ name = b, weight = 2 }, { name = c }]\nbyName { x = 1, \"y.z\" = 2 }"
-  )
+  val o = readOk[Outer]("inner { name = a }\nmany = [{ name = b, weight = 2 }, { name = c }]\nbyName { x = 1, \"y.z\" = 2 }")
   assertEq(s"${o.inner} ${o.maybe} ${o.many}", "Inner(a, 1) None [Inner(b, 2), Inner(c, 1)]")
   assertEq(o.byName.get("x"), Some(1))
   assertEq(o.byName.get("y.z"), Some(2))
@@ -84,26 +95,31 @@ collections()
 @test("an element's and an entry's problems name their place in the path")
 collectionProblems()
   assertEq(
-    problemsOf[Outer]("inner { name = a }\nmany = [{ name = b }, { weight = x }]\nbyName { \"y.z\" = q }"),
+    problemsOf[Outer](
+      "inner { name = a }\nmany = [{ name = b }, { weight = x }]\nbyName { \"y.z\" = q }"
+    ),
     [
       "many[1].name: missing: set it in app.hocon",
       "app.hocon:2:34: many[1].weight: \"x\" is not an integer",
-      "app.hocon:3:18: byName.\"y.z\": \"q\" is not an integer"
-    ]
+      "app.hocon:3:18: byName.\"y.z\": \"q\" is not an integer",
+    ],
   )
   assertEq(
     problemsOf[Outer]("inner = 3, many = {}, byName = [1]"),
     [
       "app.hocon:1:9: inner: expected an object, found a number",
       "app.hocon:1:19: many: expected an array, found an object",
-      "app.hocon:1:32: byName: expected an object, found an array"
-    ]
+      "app.hocon:1:32: byName: expected an object, found an array",
+    ],
   )
 
 @test("a map's keys are read as its key type")
 mapKeys()
   assertEq(readOk[Longs]("ids { 1 = a, \"-2\" = b }").ids.get(long(-2)), Some("b"))
-  assertEq(problemsOf[Longs]("ids { one = a }"), ["app.hocon:1:7: ids.one: \"one\" is not an integer"])
+  assertEq(
+    problemsOf[Longs]("ids { one = a }"),
+    ["app.hocon:1:7: ids.one: \"one\" is not an integer"],
+  )
 
 @test("an enumeration is read by its variants' names, a renamed one by its new name")
 enumerations()
@@ -112,23 +128,26 @@ enumerations()
   assertEq(s"${readOk[Logging]("").level}", "Info")
   assertEq(
     problemsOf[Logging]("level = info"),
-    ["app.hocon:1:9: level: \"info\" is not one of Debug, Info, warning; did you mean Info?"]
+    ["app.hocon:1:9: level: \"info\" is not one of Debug, Info, warning; did you mean Info?"],
   )
   assertEq(
     problemsOf[Logging]("level = Warn"),
-    ["app.hocon:1:9: level: \"Warn\" is not one of Debug, Info, warning; did you mean warning?"]
+    ["app.hocon:1:9: level: \"Warn\" is not one of Debug, Info, warning; did you mean warning?"],
   )
   assertEq(
     problemsOf[Logging]("level { x = 1 }"),
-    ["app.hocon:1:7: level: expected one of Debug, Info, warning, found an object"]
+    ["app.hocon:1:7: level: expected one of Debug, Info, warning, found an object"],
   )
 
 @test("variants with fields are chosen by the tag key, a variant without fields also by its name")
 taggedVariants()
-  assertEq(s"${readOk[Logging]("store { kind = Disk, path = /var/x }").store}", "Disk(/var/x, 1KiB)")
+  assertEq(
+    s"${readOk[Logging]("store { kind = Disk, path = /var/x }").store}",
+    "Disk(/var/x, 1KiB)",
+  )
   assertEq(
     s"${readOk[Logging]("store { kind = remote, url = \"http://h\", timeout = 250ms }").store}",
-    "Network(http://h, 250ms)"
+    "Network(http://h, 250ms)",
   )
   assertEq(s"${readOk[Logging]("store = Memory").store}", "Memory")
   assertEq(s"${readOk[Logging]("store { kind = Memory }").store}", "Memory")
@@ -138,42 +157,50 @@ taggedVariants()
 taggedProblems()
   assertEq(
     problemsOf[Logging]("store { path = x }"),
-    ["app.hocon:1:7: store: missing `kind`, naming the variant: one of Memory, Disk, remote"]
+    ["app.hocon:1:7: store: missing `kind`, naming the variant: one of Memory, Disk, remote"],
   )
   assertEq(
     problemsOf[Logging]("store { kind = Disc }"),
-    ["app.hocon:1:16: store.kind: \"Disc\" is not one of Memory, Disk, remote; did you mean Disk?"]
+    ["app.hocon:1:16: store.kind: \"Disc\" is not one of Memory, Disk, remote; did you mean Disk?"],
   )
   assertEq(
     problemsOf[Logging]("store { kind = 3 }"),
-    ["app.hocon:1:16: store.kind: expected the name of a variant, one of Memory, Disk, remote, found a number"]
+    [
+      "app.hocon:1:16: store.kind: expected the name of a variant, one of Memory, Disk, remote, found a number",
+    ],
   )
   assertEq(
     problemsOf[Logging]("store = Disk"),
-    ["app.hocon:1:9: store: expected an object naming its variant with `kind`, found \"Disk\""]
+    ["app.hocon:1:9: store: expected an object naming its variant with `kind`, found \"Disk\""],
   )
   assertEq(
     problemsOf[Logging]("store = 4"),
-    ["app.hocon:1:9: store: expected an object naming its variant with `kind`, found a number"]
+    ["app.hocon:1:9: store: expected an object naming its variant with `kind`, found a number"],
   )
   assertEq(
     problemsOf[Logging]("store { kind = Disk, size = 2 lots }"),
     [
       "store.path: missing: set it in app.hocon",
-      "app.hocon:1:29: store.size: \"2 lots\" has the unknown unit \"lots\": use B, kB, MB, GB, TB, KiB, MiB, GiB or TiB"
-    ]
+      "app.hocon:1:29: store.size: \"2 lots\" has the unknown unit \"lots\": use B, kB, MB, GB, TB, KiB, MiB, GiB or TiB",
+    ],
   )
-  assertEq(problemsOf[Logging]("store { kind = Memory, path = x }"), ["app.hocon:1:24: store.path: unknown setting"])
+  assertEq(
+    problemsOf[Logging]("store { kind = Memory, path = x }"),
+    ["app.hocon:1:24: store.path: unknown setting"],
+  )
 
 @test("a generic type is read at each of its instances")
 generics()
-  assertEq(s"${readOk[Boxes]("ints.value = 3, nested.value.value = s")}", "Boxes(Box(3), Box(Box(s)))")
+  assertEq(
+    s"${readOk[Boxes]("ints.value = 3, nested.value.value = s")}",
+    "Boxes(Box(3), Box(Box(s)))",
+  )
   assertEq(
     problemsOf[Boxes]("ints.value = s, nested.value.value = [1]"),
     [
       "app.hocon:1:14: ints.value: \"s\" is not an integer",
-      "app.hocon:1:38: nested.value.value: expected a string, found an array"
-    ]
+      "app.hocon:1:38: nested.value.value: expected a string, found an array",
+    ],
   )
 
 @test("a renamed field is read by its new name only")
@@ -183,8 +210,8 @@ renamedKeys()
     problemsOf[Renamed]("poolSize = 3"),
     [
       "pool_size: missing: set it in app.hocon",
-      "app.hocon:1:1: poolSize: unknown setting; did you mean pool_size?"
-    ]
+      "app.hocon:1:1: poolSize: unknown setting; did you mean pool_size?",
+    ],
   )
 
 @test("a program's own reader reads from text, its refusals reported as any other")
@@ -196,10 +223,13 @@ ownReader()
     [
       "app.hocon:1:8: port: 0 is not a port: use 1 to 65535",
       "app.hocon:1:20: ports[0]: \"x\" is not a port",
-      "app.hocon:1:23: ports[1]: 70000 is not a port: use 1 to 65535"
-    ]
+      "app.hocon:1:23: ports[1]: 70000 is not a port: use 1 to 65535",
+    ],
   )
-  assertEq(problemsOf[Listener]("port { n = 1 }"), ["app.hocon:1:6: port: expected a port, found an object"])
+  assertEq(
+    problemsOf[Listener]("port { n = 1 }"),
+    ["app.hocon:1:6: port: expected a port, found an object"],
+  )
 
 @test("durations in every unit HOCON writes, with and without a space, with a fraction")
 durations()
@@ -216,38 +246,53 @@ durations()
     ("0s", "0s"),
     ("2 m", "120s"),
     ("1 hour", "3600s"),
-    ("0.5 s", "500ms")
+    ("0.5 s", "500ms"),
   ]
   for (text, shown) in cases
     assertEq(config.parseDuration(text).map(d -> s"$d"), Ok(shown))
   assertEq(readOk[Timing]("idle = 30s").idle, seconds(30))
   assertEq(readOk[Timing]("idle = 1.5 seconds").idle, millis(1500))
 
-@test("a duration without a unit is refused with how to write one, and so is any other bad duration")
+@test(
+  "a duration without a unit is refused with how to write one, and so is any other bad duration"
+)
 badDurations()
-  assertEq(config.parseDuration("30").err, Some("\"30\" has no unit: write 30s, 30ms or 30 minutes"))
+  assertEq(
+    config.parseDuration("30").err,
+    Some("\"30\" has no unit: write 30s, 30ms or 30 minutes"),
+  )
   assertEq(
     config.parseDuration("30 fortnights").err,
-    Some("\"30 fortnights\" has the unknown unit \"fortnights\": use ns, us, ms, s, m, h or d")
+    Some("\"30 fortnights\" has the unknown unit \"fortnights\": use ns, us, ms, s, m, h or d"),
   )
   assertEq(config.parseDuration("1500ns").err, Some("\"1500ns\" is finer than a microsecond"))
   assertEq(
     config.parseDuration("-5s").err,
-    Some("\"-5s\" is not a duration: write a number and a unit, such as 30s, 500ms or 5 minutes")
+    Some("\"-5s\" is not a duration: write a number and a unit, such as 30s, 500ms or 5 minutes"),
   )
   assertEq(
     config.parseDuration("1.2.3s").err,
-    Some("\"1.2.3s\" is not a duration: write a number and a unit, such as 30s, 500ms or 5 minutes")
+    Some(
+      "\"1.2.3s\" is not a duration: write a number and a unit, such as 30s, 500ms or 5 minutes"
+    ),
   )
   assertEq(
     config.parseDuration("").err,
-    Some("\"\" is not a duration: write a number and a unit, such as 30s, 500ms or 5 minutes")
+    Some("\"\" is not a duration: write a number and a unit, such as 30s, 500ms or 5 minutes"),
   )
-  assertEq(config.parseDuration("999999999999999 days").err, Some("\"999999999999999 days\" is too long"))
-  assertEq(problemsOf[Timing]("idle = 30"), ["app.hocon:1:8: idle: \"30\" has no unit: write 30s, 30ms or 30 minutes"])
+  assertEq(
+    config.parseDuration("999999999999999 days").err,
+    Some("\"999999999999999 days\" is too long"),
+  )
+  assertEq(
+    problemsOf[Timing]("idle = 30"),
+    ["app.hocon:1:8: idle: \"30\" has no unit: write 30s, 30ms or 30 minutes"],
+  )
   assertEq(
     problemsOf[Timing]("idle = true"),
-    ["app.hocon:1:8: idle: \"true\" is not a duration: write a number and a unit, such as 30s, 500ms or 5 minutes"]
+    [
+      "app.hocon:1:8: idle: \"true\" is not a duration: write a number and a unit, such as 30s, 500ms or 5 minutes",
+    ],
   )
 
 @test("sizes in decimal and binary units, a number alone being bytes")
@@ -261,7 +306,7 @@ byteSizes()
     ("1G", long(1) << 30, "1GiB"),
     ("0", long(0), "0B"),
     ("3 kB", long(3000), "3kB"),
-    ("1 byte", long(1), "1B")
+    ("1 byte", long(1), "1B"),
   ]
   for (text, bytes, shown) in cases
     val size = config.parseByteSize(text).ok.get
@@ -271,9 +316,12 @@ byteSizes()
   assertEq(config.parseByteSize("8EiB").err, Some("\"8EiB\" is too large"))
   assertEq(
     config.parseByteSize("ten MB").err,
-    Some("\"ten MB\" is not a size: write a number and a unit, such as 512KiB or 10MB")
+    Some("\"ten MB\" is not a size: write a number and a unit, such as 512KiB or 10MB"),
   )
-  assertEq(s"${readOk[Timing]("idle = 1s, sizes = [1KiB, 2MB], limit = \"64 MiB\"")}", "Timing(1s, [1KiB, 2MB], 64MiB)")
+  assertEq(
+    s"${readOk[Timing]("idle = 1s, sizes = [1KiB, 2MB], limit = \"64 MiB\"")}",
+    "Timing(1s, [1KiB, 2MB], 64MiB)",
+  )
 
 class Limits(val max: int = 5, val names: Vector[string]) derives FromConfig
 
@@ -283,5 +331,5 @@ classes()
   assertEq(s"${l.max} ${l.names}", "5 [a]")
   assertEq(
     problemsOf[Limits]("max = x"),
-    ["app.hocon:1:7: max: \"x\" is not an integer", "names: missing: set it in app.hocon"]
+    ["app.hocon:1:7: max: \"x\" is not an integer", "names: missing: set it in app.hocon"],
   )

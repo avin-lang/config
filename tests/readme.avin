@@ -8,9 +8,14 @@ import dev.avinlang.config.{FromConfig, Invalid, Reading, Secret, Validate}
 data Database(url: string, password: Secret, poolSize: int = 10) derives FromConfig
 
 impl Validate for Database
-  validate() -> Vector[Invalid] = if poolSize < 1 then [Invalid("poolSize", "must be at least 1")] else []
+  validate() -> Vector[Invalid] =
+    if poolSize < 1 then [Invalid("poolSize", "must be at least 1")] else []
 
-data AppSettings(port: int = 8080, database: Database, idle: Duration = seconds(30)) derives FromConfig
+data AppSettings(
+    port: int = 8080,
+    database: Database,
+    idle: Duration = seconds(30),
+) derives FromConfig
 
 data Port(number: int)
 
@@ -36,60 +41,80 @@ readmeExample()
 
 @test("the README's four problems")
 readmeProblems()
-  val text = "port = eighty\ndatabase {\n  url = \"postgres://db/app\"\n  poolsize = 4\n}\nidle = 30\n"
+  val text =
+    "port = eighty\ndatabase {\n  url = \"postgres://db/app\"\n  poolsize = 4\n}\nidle = 30\n"
   assertEq(
     shownAs(config.parse[AppSettings](text, "app.hocon", "APP")),
     [
       "app.hocon:1:8: port: \"eighty\" is not an integer",
       "database.password: missing: set it in app.hocon or with APP_DATABASE_PASSWORD or APP_DATABASE_PASSWORD_FILE",
       "app.hocon:4:3: database.poolsize: unknown setting; did you mean poolSize?",
-      "app.hocon:6:8: idle: \"30\" has no unit: write 30s, 30ms or 30 minutes"
-    ].mkString("\n")
+      "app.hocon:6:8: idle: \"30\" has no unit: write 30s, 30ms or 30 minutes",
+    ].mkString("\n"),
   )
 
 @test("the README's file keeping what its references share under a key beginning with `_`")
 readmeSharedKeys()
   val text = "_pool { poolSize = 4, url = \"postgres://db/app\" }\ndatabase = ${_pool} { password = hunter2 }"
-  assertEq(shownAs(config.parse[AppSettings](text, "app.hocon")), "port 8080, Database(postgres://db/app, <secret>, 4)")
+  assertEq(
+    shownAs(config.parse[AppSettings](text, "app.hocon")),
+    "port 8080, Database(postgres://db/app, <secret>, 4)",
+  )
 
 @test("the README's sentences on text, problems and variables")
 readmeSentences()
   for text in ["port = \"9090\"", "port = 9090", "port = ${PORT}"]
     assertEq(
-      config.parse[AppSettings](
-        text + ", database { url = u, password = p }",
-        "app.hocon",
-        "",
-        {"PORT": "9090"}
-      ).map(s -> s.port),
-      Ok(9090)
+      config
+        .parse[AppSettings](
+          text + ", database { url = u, password = p }",
+          "app.hocon",
+          "",
+          {"PORT": "9090"},
+        )
+        .map(s -> s.port),
+      Ok(9090),
     )
   val viaVariable = config.parse[AppSettings](
     "database { url = u, password = p }",
     "app.hocon",
     "APP",
-    {"APP_PORT": "9090"}
+    {"APP_PORT": "9090"},
   )
   assertEq(viaVariable.map(s -> s.port), Ok(9090))
   assertEq(
-    shownAs(config.parse[AppSettings]("database { url = u, password = p, poolSize = x }", "app.hocon")),
-    "app.hocon:1:46: database.poolSize: \"x\" is not an integer"
+    shownAs(config.parse[AppSettings](
+      "database { url = u, password = p, poolSize = x }",
+      "app.hocon",
+    )),
+    "app.hocon:1:46: database.poolSize: \"x\" is not an integer",
   )
   assertEq(
-    shownAs(config.parse[AppSettings]("database { url = u, password = p }", "app.hocon", "APP", {"APP_PORT": "x"})),
-    "APP_PORT: port: \"x\" is not an integer"
+    shownAs(config.parse[AppSettings](
+      "database { url = u, password = p }",
+      "app.hocon",
+      "APP",
+      {"APP_PORT": "x"},
+    )),
+    "APP_PORT: port: \"x\" is not an integer",
   )
   assertEq(config.variableWord("HTTPPort"), "HTTP_PORT")
   assertEq(config.variableWord("größe"), "GRÖßE")
   assertEq(
     s"${config.Problem("database.poolSize", "app.hocon:3:7", "\"x\" is not an integer")}",
-    "app.hocon:3:7: database.poolSize: \"x\" is not an integer"
+    "app.hocon:3:7: database.poolSize: \"x\" is not an integer",
   )
 
 @test("the README's type of a program's own")
 readmeOwnType()
-  assertEq(problemsOf[PortOnly]("port = 0"), ["app.hocon:1:8: port: 0 is not a port: use 1 to 65535"])
-  assertEq(problemsOf[PortOnly]("port { n = 1 }"), ["app.hocon:1:6: port: expected a port, found an object"])
+  assertEq(
+    problemsOf[PortOnly]("port = 0"),
+    ["app.hocon:1:8: port: 0 is not a port: use 1 to 65535"],
+  )
+  assertEq(
+    problemsOf[PortOnly]("port { n = 1 }"),
+    ["app.hocon:1:6: port: expected a port, found an object"],
+  )
 
 // The README's `main`, compiled with the rest of its examples.
 private readmeMain()

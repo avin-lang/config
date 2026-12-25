@@ -22,8 +22,8 @@ allAtOnce()
       "app.hocon:4:14: database.poolSize: expected an integer, found an array",
       "app.hocon:3:3: database.pool: unknown setting; did you mean poolSize?",
       "app.hocon:6:8: idle: \"30\" has no unit: write 30s, 30ms or 30 minutes",
-      "app.hocon:7:1: extra: unknown setting"
-    ]
+      "app.hocon:7:1: extra: unknown setting",
+    ],
   )
 
 @test("a missing setting names the file, and the variable only where variables are read")
@@ -31,7 +31,9 @@ missingNamesVariable()
   assertEq(problemsOf[App]("database.url = u"), ["database.password: missing: set it in app.hocon"])
   assertEq(
     problemsOf[App]("database.url = u", "SVC"),
-    ["database.password: missing: set it in app.hocon or with SVC_DATABASE_PASSWORD or SVC_DATABASE_PASSWORD_FILE"]
+    [
+      "database.password: missing: set it in app.hocon or with SVC_DATABASE_PASSWORD or SVC_DATABASE_PASSWORD_FILE",
+    ],
   )
 
 @test("a problem shows its place, its path and its message, leaving out the empty parts")
@@ -42,13 +44,16 @@ problemDisplay()
   val e = config.parse[App]("port = x", "app.hocon").err.get
   assertEq(
     s"$e",
-    "app.hocon:1:8: port: \"x\" is not an integer\ndatabase.url: missing: set it in app.hocon\ndatabase.password: missing: set it in app.hocon"
+    "app.hocon:1:8: port: \"x\" is not an integer\ndatabase.url: missing: set it in app.hocon\ndatabase.password: missing: set it in app.hocon",
   )
   assertEq(e.message, s"$e")
 
 @test("text that is not HOCON is one problem, at its place")
 notHocon()
-  assertEq(problemsOf[App]("port = 1\ndatabase {"), ["app.hocon:2:11: unclosed object — expected '}'"])
+  assertEq(
+    problemsOf[App]("port = 1\ndatabase {"),
+    ["app.hocon:2:11: unclosed object — expected '}'"],
+  )
 
 @test("an unknown key is suggested the nearest known one, by spelling and by case")
 suggestions()
@@ -57,16 +62,16 @@ suggestions()
     [
       "database.url: missing: set it in app.hocon",
       "database.password: missing: set it in app.hocon",
-      "app.hocon:1:1: databse: unknown setting; did you mean database?"
-    ]
+      "app.hocon:1:1: databse: unknown setting; did you mean database?",
+    ],
   )
   assertEq(
     problemsOf[App]("database { url = u, password = p, poolsize = 2 }"),
-    ["app.hocon:1:35: database.poolsize: unknown setting; did you mean poolSize?"]
+    ["app.hocon:1:35: database.poolsize: unknown setting; did you mean poolSize?"],
   )
   assertEq(
     problemsOf[App]("database { url = u, password = p }, completely = 1"),
-    ["app.hocon:1:37: completely: unknown setting"]
+    ["app.hocon:1:37: completely: unknown setting"],
   )
 
 @test("unknown keys are allowed when asked")
@@ -74,7 +79,7 @@ allowUnknownKeys()
   val r = config.parse[App](
     "database { url = u, password = p, colour = red }, extra = 1",
     "app.hocon",
-    allowUnknownKeys = true
+    allowUnknownKeys = true,
   )
   assertEq(r.map(a -> a.database.url), Ok("u"))
 
@@ -85,5 +90,5 @@ referenceOnlyKeys()
   assertEq(s"${a.database.url} ${a.database.poolSize}", "pg://h 4")
   assertEq(
     problemsOf[App]("_shared { x = 1 }\ndatabase = ${_shared} { url = u, password = p }"),
-    ["app.hocon:1:11: database.x: unknown setting"]
+    ["app.hocon:1:11: database.x: unknown setting"],
   )

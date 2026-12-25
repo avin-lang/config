@@ -39,18 +39,30 @@ load[A: FromConfig](
     env: string = "",
     optional: bool = false,
     allowUnknownKeys: bool = false,
-    allowUnknownVariables: bool = false
+    allowUnknownVariables: bool = false,
 ) -> Result[A, ConfigError]
   val text = fs.readText(file) match
     Ok(t) -> t
     Err(e) ->
       if e.kind is io.NotFound
-        if optional then "" else return Err(ConfigError([Problem("", file, "the file does not exist")]))
+        if optional
+          ""
+        else
+          return Err(ConfigError([Problem("", file, "the file does not exist")]))
       else
         return Err(ConfigError([Problem("", file, s"cannot read it: ${e.kind.description}")]))
-  parse[A](text, file, env, process.environment(), readText, allowUnknownKeys, allowUnknownVariables)
+  parse[A](
+    text,
+    file,
+    env,
+    process.environment(),
+    readText,
+    allowUnknownKeys,
+    allowUnknownVariables,
+  )
 
-private readText(file: string) -> Result[string, string] = fs.readText(file).mapErr(e -> e.kind.description)
+private readText(file: string) -> Result[string, string] =
+  fs.readText(file).mapErr(e -> e.kind.description)
 
 // The settings of type `A` in the HOCON `text`, named `source` in problems, with `variables` as the
 // environment: what `load` does, given everything it reads. `readFile` reads the file a secret's
@@ -62,18 +74,22 @@ parse[A: FromConfig](
     variables: Map[string, string] = Map.empty[string, string](),
     readFile: (string) -> Result[string, string] = noFiles,
     allowUnknownKeys: bool = false,
-    allowUnknownVariables: bool = false
+    allowUnknownVariables: bool = false,
 ) -> Result[A, ConfigError]
   val listed = settings[A](env)
   val known = knownVariables(listed)
   val ctx = Context(source, variables, readFile, allowUnknownKeys, known)
   for (name, paths) in collisions(known)
-    ctx.add("", name, s"is the variable of more than one setting, ${paths.mkString(", ")}; rename one with @ConfigKey")
+    ctx.add(
+      "",
+      name,
+      s"is the variable of more than one setting, ${paths.mkString(", ")}; rename one with @ConfigKey",
+    )
   val doc = hocon.parse(text, source, name -> variables.get(name)) match
     Ok(v) -> v
-    Err(e) -> return Err(
-      ConfigError([Problem("", if e.line > 0 then s"$source:${e.line}:${e.column}" else source, e.message)])
-    )
+    Err(e) -> return Err(ConfigError([
+      Problem("", if e.line > 0 then s"$source:${e.line}:${e.column}" else source, e.message),
+    ]))
   val result = A.read(Reading(ctx, "", Some(doc), env, ""))
   if env != "" and not allowUnknownVariables
     val start = env + "_"
@@ -81,7 +97,8 @@ parse[A: FromConfig](
     val words = names.map(n -> n.stripPrefix(start))
     for name in variables.keys.sorted
       if name.startsWith(start) and not names.exists(n -> n == name)
-        val near = suggestion(name.stripPrefix(start), words).replace("you mean ", s"you mean $start")
+        val near =
+          suggestion(name.stripPrefix(start), words).replace("you mean ", s"you mean $start")
         ctx.add("", name, "no setting has this variable" + near)
   if ctx.problems.isEmpty
     if result is Some(a) then return Ok(a)
@@ -98,7 +115,14 @@ settings[A: FromConfig](env: string = "") -> Vector[Setting]
   listed(form, "", env, form.typeName, false, out)
   out.toVector
 
-private listed(form: Form, path: string, variable: string, typeText: string, hasDefault: bool, out: Buffer[Setting])
+private listed(
+    form: Form,
+    path: string,
+    variable: string,
+    typeText: string,
+    hasDefault: bool,
+    out: Buffer[Setting],
+)
   form match
     Section(_, entries) ->
       for e in entries
@@ -107,7 +131,13 @@ private listed(form: Form, path: string, variable: string, typeText: string, has
     Maybe(inner) -> listed(inner, path, variable, typeText, hasDefault, out)
     Text -> out.addOne(Setting(path, typeText, hasDefault, variable, false))
     Hidden -> out.addOne(Setting(path, typeText, hasDefault, variable, true))
-    Many(element) -> out.addOne(Setting(path, typeText, hasDefault, if takesText(element) then variable else "", false))
+    Many(element) -> out.addOne(Setting(
+      path,
+      typeText,
+      hasDefault,
+      if takesText(element) then variable else "",
+      false,
+    ))
     _ -> out.addOne(Setting(path, typeText, hasDefault, "", false))
 
 impl Form

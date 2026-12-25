@@ -139,13 +139,13 @@ parseBool(text: string) -> Result[bool, string] = text match
 
 parseInt(text: string) -> Result[int, string] = text.toIntOption match
   Some(n) -> Ok(n)
-  None -> Err(
-    if text.toLongOption.isDefined then s"$text does not fit an int" else s"${quoted(text)} is not an integer"
-  )
+  None -> Err(if text.toLongOption.isDefined then s"$text does not fit an int"
+    else s"${quoted(text)} is not an integer")
 
 parseLong(text: string) -> Result[long, string] = text.toLongOption match
   Some(n) -> Ok(n)
-  None -> Err(if isWhole(text) then s"$text does not fit a long" else s"${quoted(text)} is not an integer")
+  None -> Err(if isWhole(text) then s"$text does not fit a long"
+    else s"${quoted(text)} is not an integer")
 
 parseReal(text: string) -> Result[real, string] = text.toRealOption match
   Some(x) -> Ok(x)
@@ -159,17 +159,20 @@ private isWhole(text: string) -> bool =
 // duration finer than a microsecond is refused rather than rounded.
 parseDuration(text: string) -> Result[Duration, string]
   val (number, suffix) = numberAndUnit(text)
-  if number == "" then return Err(
-    s"${quoted(text)} is not a duration: write a number and a unit, such as 30s, 500ms or 5 minutes"
-  )
-  if suffix == "" then return Err(s"${quoted(text)} has no unit: write ${number}s, ${number}ms or $number minutes")
+  if number == ""
+    return Err(s"${quoted(text)} is not a duration: write a number and a unit, such as 30s, 500ms or 5 minutes")
+  if suffix == ""
+    return Err(s"${quoted(text)} has no unit: write ${number}s, ${number}ms or $number minutes")
   val nanos = durationUnit(suffix) match
     Some(n) -> n
-    None -> return Err(s"${quoted(text)} has the unknown unit ${quoted(suffix)}: use ns, us, ms, s, m, h or d")
+    None -> return Err(
+      s"${quoted(text)} has the unknown unit ${quoted(suffix)}: use ns, us, ms, s, m, h or d"
+    )
   val total = exactly(number, nanos) match
     Some(n) -> n
     None -> return Err(s"${quoted(text)} is finer than a nanosecond")
-  if not (total rem BigInt(1000)).isZero then return Err(s"${quoted(text)} is finer than a microsecond")
+  if not (total rem BigInt(1000)).isZero
+    return Err(s"${quoted(text)} is finer than a microsecond")
   (total / BigInt(1000)).toLongOption match
     Some(us) -> Ok(Duration(us))
     None -> Err(s"${quoted(text)} is too long")
@@ -178,13 +181,13 @@ parseDuration(text: string) -> Result[Duration, string]
 // 1,024 bytes), and so on up to `EB` and `E` or `EiB`, or their names; a number alone is bytes.
 parseByteSize(text: string) -> Result[ByteSize, string]
   val (number, suffix) = numberAndUnit(text)
-  if number == "" then return Err(s"${quoted(text)} is not a size: write a number and a unit, such as 512KiB or 10MB")
+  if number == ""
+    return Err(s"${quoted(text)} is not a size: write a number and a unit, such as 512KiB or 10MB")
   val scale = if suffix == "" then Some(BigInt(1)) else sizeUnit(suffix)
   val one = scale match
     Some(n) -> n
-    None -> return Err(
-      s"${quoted(text)} has the unknown unit ${quoted(suffix)}: use B, kB, MB, GB, TB, KiB, MiB, GiB or TiB"
-    )
+    None ->
+      return Err(s"${quoted(text)} has the unknown unit ${quoted(suffix)}: use B, kB, MB, GB, TB, KiB, MiB, GiB or TiB")
   val total = exactly(number, one) match
     Some(n) -> n
     None -> return Err(s"${quoted(text)} is not a whole number of bytes")
@@ -244,7 +247,7 @@ private sizeText(bytes: long) -> string
     (long(1) << 40, "TiB"),
     (long(1) << 30, "GiB"),
     (long(1) << 20, "MiB"),
-    (long(1) << 10, "KiB")
+    (long(1) << 10, "KiB"),
   ]
     if bytes rem size == 0 then return s"${bytes / size}$name"
   for (size, name) in [
@@ -253,7 +256,7 @@ private sizeText(bytes: long) -> string
     (long(1000000000000), "TB"),
     (long(1000000000), "GB"),
     (long(1000000), "MB"),
-    (long(1000), "kB")
+    (long(1000), "kB"),
   ]
     if bytes rem size == 0 then return s"${bytes / size}$name"
   s"${bytes}B"
@@ -284,7 +287,8 @@ private suggestion(word: string, known: Vector[string]) -> string
   val limit = if word.charCount < 4 then 1 else (word.charCount + 2) / 3
   if best != "" and bestDistance <= limit then return s"; did you mean $best?"
   if word.charCount >= 3
-    if known.find(k -> k.toLower.startsWith(word.toLower)) is Some(k) then return s"; did you mean $k?"
+    if known.find(k -> k.toLower.startsWith(word.toLower)) is Some(k)
+      return s"; did you mean $k?"
   ""
 
 // The number of characters to insert, remove or change to turn `a` into `b`.
@@ -292,10 +296,10 @@ private distance(a: string, b: string) -> int
   val x = a.charIterator().toVector
   val y = b.charIterator().toVector
   var row = Vector.tabulate(y.length + 1, j -> j)
-  for i in 0 ..< x.length
+  for i in 0..<x.length
     val next = Buffer[int]()
     next.addOne(i + 1)
-    for j in 0 ..< y.length
+    for j in 0..<y.length
       val change = row(j) + (if x(i) == y(j) then 0 else 1)
       next.addOne(min(min(row(j + 1) + 1, next(j) + 1), change))
     row = next.toVector
@@ -306,7 +310,7 @@ private distance(a: string, b: string) -> int
 variableWord(key: string) -> string
   val chars = key.charIterator().toVector
   val out = StringWriter()
-  for i in 0 ..< chars.length
+  for i in 0..<chars.length
     val c = chars(i)
     if not c.isLetterOrDigit
       out.write("_")

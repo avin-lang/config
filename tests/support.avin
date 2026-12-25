@@ -7,7 +7,11 @@ import dev.avinlang.config.FromConfig
 val noVariables: Map[string, string] = Map.empty[string, string]()
 
 // The settings `text` holds, failing the test where there are problems.
-readOk[A: FromConfig](text: string, env: string = "", variables: Map[string, string] = noVariables) -> A =
+readOk[A: FromConfig](
+    text: string,
+    env: string = "",
+    variables: Map[string, string] = noVariables,
+) -> A =
   config.parse[A](text, "app.hocon", env, variables) match
     Ok(a) -> a
     Err(e) -> fail(s"refused:\n$e")
@@ -16,7 +20,7 @@ readOk[A: FromConfig](text: string, env: string = "", variables: Map[string, str
 problemsOf[A: FromConfig](
     text: string,
     env: string = "",
-    variables: Map[string, string] = noVariables
+    variables: Map[string, string] = noVariables,
 ) -> Vector[string] =
   config.parse[A](text, "app.hocon", env, variables) match
     Ok(_) -> fail("accepted")

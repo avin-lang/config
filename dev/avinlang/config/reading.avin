@@ -72,7 +72,7 @@ private class Context(
     env: Map[string, string],
     readFile: (string) -> Result[string, string],
     allowUnknownKeys: bool,
-    known: Vector[(string, string)]
+    known: Vector[(string, string)],
 )
   val problems = Buffer[Problem]()
 
@@ -86,14 +86,21 @@ private within(inner: string, path: string) -> bool =
 
 // One setting being read: its path, the value the file has for it, the variable that may set it, `""`
 // where none may, and where it came from.
-class Reading private (ctx: Context, val path: string, val value: Option[Value], val variable: string, origin: string)
+class Reading private (
+    ctx: Context,
+    val path: string,
+    val value: Option[Value],
+    val variable: string,
+    origin: string,
+)
   // Where the setting was written: `app.hocon:3:7`, a variable's name, or `""` where it was written
   // nowhere.
   place -> string
     if origin != "" then return origin
     if variableText.isDefined then return variable
     val named = variable + "_FILE"
-    if variable != "" and ctx.env.get(named).isDefined and ctx.known.exists(k -> k.0 == named) then return named
+    if variable != "" and ctx.env.get(named).isDefined and ctx.known.exists(k -> k.0 == named)
+      return named
     value match
       Some(v) -> placeIn(ctx.source, v.place)
       None -> ""
@@ -166,9 +173,11 @@ class Reading private (ctx: Context, val path: string, val value: Option[Value],
     None -> Some(Vector.empty[Field]())
     Some(v) -> v.asFields match
       Some(fields) -> Some(fields)
-      None -> if v.isNull then problem("expected an object, found null") else problem(
-        s"expected an object, found ${v.kindName}"
-      )
+      None ->
+        if v.isNull
+          problem("expected an object, found null")
+        else
+          problem(s"expected an object, found ${v.kindName}")
 
   // Reports each key of `fields` that is not among `keys`, nor `tag`, nor begins with `_`, with the
   // nearest of `keys`.
@@ -176,7 +185,11 @@ class Reading private (ctx: Context, val path: string, val value: Option[Value],
     if ctx.allowUnknownKeys then return
     for f in fields
       if f.key == tag or f.key.startsWith("_") or keys.exists(k -> k == f.key) then continue
-      ctx.add(pathJoin(path, f.key), placeIn(ctx.source, f.keyPlace), "unknown setting" + suggestion(f.key, keys))
+      ctx.add(
+        pathJoin(path, f.key),
+        placeIn(ctx.source, f.keyPlace),
+        "unknown setting" + suggestion(f.key, keys),
+      )
 
   // The variant a value of `t` is: an enumeration's by its name, a type of one variant its only one,
   // and otherwise the variant named by the tag key of an object, or by a string naming a variant
@@ -195,14 +208,14 @@ class Reading private (ctx: Context, val path: string, val value: Option[Value],
       val bare = t.variants.filter(x -> x.fieldCount == 0).map(x -> nameOf(x))
       if bare.exists(n -> n == text) then return named(text, names, oneOf).ok
       return problem(s"expected an object naming its variant with `$tag`, found ${quoted(text)}")
-    if v.asFields.isEmpty then return problem(s"expected an object naming its variant with `$tag`, found ${v.kindName}")
+    if v.asFields.isEmpty
+      return problem(s"expected an object naming its variant with `$tag`, found ${v.kindName}")
     val tagged = child(tag, v.asFields.get)
     val name = tagged.value.flatMap(x -> x.asString) match
       Some(name) -> name
       None ->
-        if tagged.value is Some(x) then return tagged.problem(
-          s"expected the name of a variant, $oneOf, found ${x.kindName}"
-        )
+        if tagged.value is Some(x)
+          return tagged.problem(s"expected the name of a variant, $oneOf, found ${x.kindName}")
         return problem(s"missing `$tag`, naming the variant: $oneOf")
     named(name, names, oneOf) match
       Ok(i) -> Some(i)
@@ -210,7 +223,11 @@ class Reading private (ctx: Context, val path: string, val value: Option[Value],
 
   // Reports each of a value's refusals at the setting it names, where `places` says that one was;
   // answers the value where there are none.
-  refused[A](value: A, refusals: Vector[Invalid], places: Vector[(string, string, string)]) -> Option[A]
+  refused[A](
+      value: A,
+      refusals: Vector[Invalid],
+      places: Vector[(string, string, string)],
+  ) -> Option[A]
     if refusals.isEmpty then return Some(value)
     for i in refusals
       places.find(p -> p.0 == i.setting) match
@@ -227,7 +244,10 @@ class Reading private (ctx: Context, val path: string, val value: Option[Value],
       Some(v) -> v
       None -> return missing(false)
     if v.asVector is Some(items)
-      return each[A](Vector.tabulate(items.length, i -> Reading(ctx, s"$path[$i]", Some(items(i)), "", "")))
+      return each[A](Vector.tabulate(
+        items.length,
+        i -> Reading(ctx, s"$path[$i]", Some(items(i)), "", ""),
+      ))
     if textual and v.asString is Some(t) then return each[A](textReadings(t, place))
     if v.isNull then return problem("expected an array, found null")
     problem(s"expected an array, found ${v.kindName}")
@@ -259,7 +279,10 @@ class Reading private (ctx: Context, val path: string, val value: Option[Value],
   // A reading of each part of `text` split at its commas, an element written at `at`.
   private textReadings(text: string, at: string) -> Vector[Reading]
     val parts = split(text)
-    Vector.tabulate(parts.length, i -> Reading(ctx, s"$path[$i]", Some(Value(Str(parts(i)), Place(0, 0))), "", at))
+    Vector.tabulate(
+      parts.length,
+      i -> Reading(ctx, s"$path[$i]", Some(Value(Str(parts(i)), Place(0, 0))), "", at),
+    )
 
   private each[A: FromConfig](readings: Vector[Reading]) -> Option[Vector[A]]
     val out = Buffer[A]()
@@ -282,20 +305,29 @@ private takesText(form: Form) -> bool = form match
   _ -> false
 
 private withoutNewline(text: string) -> string =
-  if text.endsWith("\r\n") then text.dropRight(2) elif text.endsWith("\n") then text.dropRight(1) else text
+  if text.endsWith("\r\n")
+    text.dropRight(2)
+  elif text.endsWith("\n")
+    text.dropRight(1)
+  else
+    text
 
 private named(text: string, names: Vector[string], oneOf: string) -> Result[int, string]
   for (n, i) in names.zipWithIndex
     if n == text then return Ok(i)
   Err(s"${quoted(text)} is not $oneOf" + suggestion(text, names))
 
-private placeIn(source: string, p: Place) -> string = if p.line > 0 then s"$source:${p.line}:${p.column}" else source
+private placeIn(source: string, p: Place) -> string =
+  if p.line > 0 then s"$source:${p.line}:${p.column}" else source
 
-private keyOf(f: FieldShape) -> string = f.annotation[ConfigKey]().map(k -> k.name).getOrElse(f.name)
+private keyOf(f: FieldShape) -> string =
+  f.annotation[ConfigKey]().map(k -> k.name).getOrElse(f.name)
 
-private nameOf(v: VariantShape) -> string = v.annotation[ConfigKey]().map(k -> k.name).getOrElse(v.name)
+private nameOf(v: VariantShape) -> string =
+  v.annotation[ConfigKey]().map(k -> k.name).getOrElse(v.name)
 
-private tagOf(t: TypeShape) -> string = t.annotation[ConfigTag]().map(tag -> tag.key).getOrElse("type")
+private tagOf(t: TypeShape) -> string =
+  t.annotation[ConfigTag]().map(tag -> tag.key).getOrElse("type")
 
 // The derived reader: the variant, then each field of it, at its own type, every problem reported. A
 // field absent from the file and the environment takes its default, or its type's `whenMissing`, or
@@ -307,9 +339,11 @@ derive FromConfig for T
     val shape = T.shape
     val chosen = r.variantOf(shape)?
     val v = shape.variants(chosen)
-    val fields = if v.fieldCount == 0 and shape.variantCount > 1 and r.value.flatMap(
-      x -> x.asString
-    ).isDefined then Vector.empty[Field]() else r.objectFields()?
+    val fields =
+      if v.fieldCount == 0 and shape.variantCount > 1 and r.value.flatMap(x -> x.asString).isDefined
+        Vector.empty[Field]()
+      else
+        r.objectFields()?
     val tag = if shape.variantCount > 1 then tagOf(shape) else ""
     val walk = T.walkShape(FieldWalk(r, chosen, fields, tag))
     if walk.failed then return None
@@ -386,5 +420,10 @@ impl ShapeTypeVisitor for FormWalk
 
 impl FormWalk
   field[F: FromConfig](f: FieldShape) -> FormWalk
-    entries.addOne(Entry(keyOf(f), f.fieldType.text(), f.hasDefault or F.whenMissing.isDefined, F.form(seen)))
+    entries.addOne(Entry(
+      keyOf(f),
+      f.fieldType.text(),
+      f.hasDefault or F.whenMissing.isDefined,
+      F.form(seen),
+    ))
     self

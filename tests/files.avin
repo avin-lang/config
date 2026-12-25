@@ -31,11 +31,14 @@ loadsAFile()
 missingFile()
   inTempDir(dir ->
     val file = s"$dir/none.hocon"
-    assertEq(config.load[Service](file).err.get.problems.map(p -> s"$p"), [s"$file: the file does not exist"])
+    assertEq(
+      config.load[Service](file).err.get.problems.map(p -> s"$p"),
+      [s"$file: the file does not exist"],
+    )
     assertEq(s"${config.load[Service](file, optional = true)}", "Ok(Service(svc, 8080, None))")
     assertEq(
       config.load[Needs](file, optional = true).err.get.problems.map(p -> s"$p"),
-      [s"url: missing: set it in $file"]
+      [s"url: missing: set it in $file"],
     )
   )
 
@@ -68,7 +71,7 @@ fourMistakes()
     val file = s"$dir/app.hocon"
     fs.writeText(
       file,
-      "port = eighty\ndatabase {\n  url = \"postgres://db/app\"\n  poolsize = 4\n}\nidle = 30\n"
+      "port = eighty\ndatabase {\n  url = \"postgres://db/app\"\n  poolsize = 4\n}\nidle = 30\n",
     ).ok.get
     val shown = s"${config.load[AppSettings](file).err.get}".replace(dir + "/", "")
     assertEq(
@@ -77,7 +80,7 @@ fourMistakes()
         "app.hocon:1:8: port: \"eighty\" is not an integer",
         "database.password: missing: set it in app.hocon",
         "app.hocon:4:3: database.poolsize: unknown setting; did you mean poolSize?",
-        "app.hocon:6:8: idle: \"30\" has no unit: write 30s, 30ms or 30 minutes"
-      ].mkString("\n")
+        "app.hocon:6:8: idle: \"30\" has no unit: write 30s, 30ms or 30 minutes",
+      ].mkString("\n"),
     )
   )

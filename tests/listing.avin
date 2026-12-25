@@ -22,12 +22,11 @@ data Web(
     @ConfigKey("idle_timeout") idleTimeout: Duration = seconds(30),
     backend: Backend,
     tags: Map[string, string],
-    tree: Option[Tree]
+    tree: Option[Tree],
 ) derives FromConfig
 
-private shown(
-    s: config.Setting
-) -> string = s"${s.path} | ${s.typeText} | ${s.hasDefault} | ${s.variable} | ${s.secret}"
+private shown(s: config.Setting) -> string =
+  s"${s.path} | ${s.typeText} | ${s.hasDefault} | ${s.variable} | ${s.secret}"
 
 @test("each setting a type has, in order, with the variable that sets it")
 listsSettings()
@@ -43,20 +42,26 @@ listsSettings()
       "tags | Map[string, string] | false |  | false",
       "tree.label | string | false | WEB_TREE_LABEL | false",
       "tree.children | Vector[Tree] | true |  | false",
-      "tree.parent | Option[Tree] | true |  | false"
-    ]
+      "tree.parent | Option[Tree] | true |  | false",
+    ],
   )
 
 @test("without a prefix, settings have no variables")
 listsWithoutPrefix()
-  assertEq(config.settings[Tls]().map(shown), ["cert | string | false |  | false", "key | Secret | false |  | true"])
+  assertEq(
+    config.settings[Tls]().map(shown),
+    ["cert | string | false |  | false", "key | Secret | false |  | true"],
+  )
 
 @test("a type's form says how it is written, ending where a type meets itself")
 forms()
-  assertEq(s"${Tls.form([])}", "Section(Tls, [Entry(cert, string, false, Text), Entry(key, Secret, false, Hidden)])")
+  assertEq(
+    s"${Tls.form([])}",
+    "Section(Tls, [Entry(cert, string, false, Text), Entry(key, Secret, false, Hidden)])",
+  )
   assertEq(s"${Backend.form([])}", "Choice(Backend)")
   assertEq(
     s"${Tree.form([])}",
-    "Section(Tree, [Entry(label, string, false, Text), Entry(children, Vector[Tree], true, Many(Again(Tree))), Entry(parent, Option[Tree], true, Maybe(Again(Tree)))])"
+    "Section(Tree, [Entry(label, string, false, Text), Entry(children, Vector[Tree], true, Many(Again(Tree))), Entry(parent, Option[Tree], true, Maybe(Again(Tree)))])",
   )
   assertEq(s"${int.form([])}", "Text")
