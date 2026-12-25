@@ -1,5 +1,5 @@
-package { name = "config", version = "0.0.3", avin = "0.0.82", description = "Typed settings for a program: read from a HOCON file and the environment when it starts" }
+package { name = "config", version = "0.0.4", avin = "0.0.83", description = "Typed settings for a program: read from a HOCON file and the environment when it starts" }
 
 dependencies {
-  hocon { git = "github.com/avin-lang/hocon", version = "0.0.3" }
+  hocon { git = "github.com/avin-lang/hocon", version = "0.0.4" }
 }
